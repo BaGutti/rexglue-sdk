@@ -195,6 +195,11 @@ function (rexglue_audit_host_service_links)
   if (WIN32)
     string(APPEND apu_sdl3_allowed "|ole32")
   endif ()
+  # The SDL3 input driver reads MIDI drum kits (hid.sdl.midi_drums) through WinMM.
+  set(hid_sdl3_allowed "rexhid-sdl3=rexbase|SDL3::SDL3")
+  if (WIN32)
+    string(APPEND hid_sdl3_allowed "|winmm")
+  endif ()
   set(module_allowed
       "rexfilesystem=rexbase|excrypt|mspack"
       "rexapu=rexbase"
@@ -202,7 +207,7 @@ function (rexglue_audit_host_service_links)
       "rexui=rexbase"
       "rexxbdm=rexbase|rexppc|simde"
       "${apu_sdl3_allowed}"
-      "rexhid-sdl3=rexbase|SDL3::SDL3"
+      "${hid_sdl3_allowed}"
       "rexhid-xinput=rexbase"
       "${ui_sdl3_allowed}"
   )

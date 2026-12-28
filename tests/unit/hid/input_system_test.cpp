@@ -1263,6 +1263,58 @@ REX_TEST_CASE("the keyboard plays apart from user 0's controller", "[hid]") {
   });
 }
 
+REX_TEST_CASE("a kit without navigation plays with the keyboard, on user 0", "[hid]") {
+  Run("fake_a", [](rex::hid::IInputSystem& input) {
+    REQUIRE(input.GetSettings().mnk_mode.Set(true));
+    g_fake[0].devices = {MakePad(1, 0, "one")};
+    g_fake[0].states[1] = Buttons(0);
+    g_fake[0].states[2] = Buttons(0);
+    g_fake[0].subtypes[2] = 0x08;
+    ReadPlayers(input);
+    g_fake[0].states[1] = Buttons(rex::hid::kPadA);
+    ReadPlayers(input);
+    g_fake[0].states[1] = Buttons(0);
+    // A keyboard with a place of its own comes back as the kit connects.
+    input.SetKeyboardApart(true);
+    ReadPlayers(input);
+    CHECK(input.GetPlayerPlaces().keyboard_apart);
+
+    PadDevice kit = MakePad(2, 1, "kit");
+    kit.with_keyboard = true;
+    g_fake[0].devices.push_back(kit);
+    ++g_fake[0].revision;
+    ReadPlayers(input);
+    auto places = input.GetPlayerPlaces();
+    CHECK_FALSE(places.keyboard_apart);
+    CHECK((places.users[0].device == "kit" && places.users[0].keyboard));
+    // The pad has the place the kit would have had: the keyboard still held the second one.
+    CHECK(places.users[2].device == "one");
+    CHECK(input.GetCapabilities(0)->subtype == 0x08);
+
+    // They are not told apart, nor does another pad's press take the kit's place.
+    input.SetKeyboardApart(true);
+    ReadPlayers(input);
+    CHECK_FALSE(input.GetPlayerPlaces().keyboard_apart);
+    input.SetPrimaryPressWindow(true);
+    ReadPlayers(input);
+    g_fake[0].states[1] = Buttons(rex::hid::kPadStart);
+    ReadPlayers(input);
+    input.SetPrimaryPressWindow(false);
+    CHECK(input.GetPlayerPlaces().users[0].device == "kit");
+    g_fake[0].states[1] = Buttons(0);
+
+    // Without it, all as before.
+    g_fake[0].devices.pop_back();
+    ++g_fake[0].revision;
+    ReadPlayers(input);
+    input.SetKeyboardApart(true);
+    ReadPlayers(input);
+    CHECK(input.GetPlayerPlaces().keyboard_apart);
+    g_fake[0].subtypes.clear();
+    REQUIRE(input.GetSettings().mnk_mode.Set(false));
+  });
+}
+
 REX_TEST_CASE("a button held when the primary press window opens is not a press", "[hid]") {
   Run("fake_a", [](rex::hid::IInputSystem& input) {
     g_fake[0].devices = {MakePad(1, 0), MakePad(2, 1)};
@@ -1290,6 +1342,35 @@ REX_TEST_CASE("hid.guitar_subtype changes a guitar's subtype and leaves a gamepa
     // A gamepad made a guitar by gamepad_subtype is not changed again.
     REQUIRE(settings.gamepad_subtype.Set(6));
     CHECK(input.GetCapabilities(0)->subtype == 0x06);
+    REQUIRE(settings.gamepad_subtype.Set(0));
+    REQUIRE(settings.guitar_subtype.Set(0));
+    g_fake[0].subtypes.clear();
+  });
+}
+
+REX_TEST_CASE("hid.guitar_subtype -1 tells a Guitar Hero guitar from a Rock Band one", "[hid]") {
+  Run("fake_a", [](rex::hid::IInputSystem& input) {
+    g_fake[0].devices = {MakePad(1, 0), MakePad(2, 1), MakePad(3, 2), MakePad(4, 3)};
+    // SDL's GUIDs of XInput pads end with 'x' and the subtype: a World Tour guitar, a Rock Band one.
+    g_fake[0].devices[0].identity.guid = "0300cd7e5e040000a102000000007807";
+    g_fake[0].devices[1].identity.guid = "0300cd7e5e040000a102000000007806";
+    g_fake[0].devices[2].identity.guid = "030000004c0500000002000000006801";
+    for (u64 id = 1; id <= 4; ++id) {
+      g_fake[0].states[id] = Buttons(0);
+      if (id < 4) g_fake[0].subtypes[id] = 0x06;
+    }
+    rex::hid::InputSettings& settings = input.GetSettings();
+    CHECK(input.GetCapabilities(0)->subtype == 0x06);
+    const u16 flags = input.GetCapabilities(0)->flags;
+    CHECK((flags & 0x0001) == 0);
+    REQUIRE(settings.guitar_subtype.Set(-1));
+    REQUIRE(settings.gamepad_subtype.Set(6));
+    CHECK(input.GetCapabilities(0)->subtype == 0x07);
+    CHECK(input.GetCapabilities(0)->flags == (flags | 0x0001));
+    for (u32 user = 1; user < 4; ++user) {
+      CHECK(input.GetCapabilities(user)->subtype == 0x06);
+      CHECK((input.GetCapabilities(user)->flags & 0x0001) == 0);
+    }
     REQUIRE(settings.gamepad_subtype.Set(0));
     REQUIRE(settings.guitar_subtype.Set(0));
     g_fake[0].subtypes.clear();
@@ -1352,6 +1433,77 @@ REX_TEST_CASE("a gamepad played as a guitar rests its whammy bar and strums with
     REQUIRE(settings.gamepad_subtype.Set(0));
     REQUIRE(settings.gamepad_whammy_rest.Set(false));
   });
+}
+
+REX_TEST_CASE("a guitar's bar at rest leaves a drum kit's strengths on that axis", "[hid]") {
+  // As a title sets them that tells every gamepad as a guitar: the keyboard's pad (and the pad
+  // nobody plays) shares user 0 with the kit, its bar at rest at -32768.
+  const auto play = [](rex::hid::IInputSystem& input, bool with_keyboard) {
+    rex::hid::InputSettings& settings = input.GetSettings();
+    REQUIRE(settings.gamepad_whammy_rest.Set(true));
+    REQUIRE(settings.gamepad_subtype.Set(6));
+    g_fake[0].devices = {MakePad(1, 0, "kit")};
+    g_fake[0].devices[0].with_keyboard = with_keyboard;
+    g_fake[0].subtypes[1] = 0x08;
+    g_fake[0].states[1] = Buttons(0);
+    ++g_fake[0].revision;
+    REQUIRE(input.GetState(0).has_value());
+    // Soft and hard, yellow the axis' low byte and blue its high one.
+    for (const i32 strength : {0x0014, 0x0078, 0x1400, 0x7800, 0x7814}) {
+      g_fake[0].states[1] = Buttons(rex::hid::kPadX | rex::hid::kPadY);
+      g_fake[0].states[1].thumb_rx = static_cast<i16>(strength);
+      CHECK(input.GetState(0)->state.thumb_rx == strength);
+      g_fake[0].states[1] = Buttons(0);
+      CHECK(input.GetState(0)->state.thumb_rx == 0);
+    }
+    // A guitar in its place has its bar at rest again.
+    g_fake[0].devices = {MakePad(2, 0, "guitar")};
+    g_fake[0].subtypes[2] = 0x06;
+    g_fake[0].states[2] = Buttons(rex::hid::kPadA);
+    g_fake[0].states[2].thumb_rx = INT16_MIN;
+    ++g_fake[0].revision;
+    REQUIRE(input.GetState(0).has_value());
+    CHECK(input.GetState(0)->state.thumb_rx == INT16_MIN);
+    g_fake[0].subtypes.clear();
+    REQUIRE(settings.gamepad_subtype.Set(0));
+    REQUIRE(settings.gamepad_whammy_rest.Set(false));
+  };
+  Run("fake_a", [&](rex::hid::IInputSystem& input) {
+    play(input, false);
+    REQUIRE(input.GetSettings().mnk_mode.Set(true));
+    play(input, false);
+    play(input, true);
+    REQUIRE(input.GetSettings().mnk_mode.Set(false));
+  });
+  // Another controller of the user's used in between: the kit's first hit has its strength, and the
+  // controller its bar at rest again once it is played.
+  Run(
+      "fake_a",
+      [](rex::hid::IInputSystem& input) {
+        rex::hid::InputSettings& settings = input.GetSettings();
+        REQUIRE(settings.gamepad_whammy_rest.Set(true));
+        REQUIRE(settings.gamepad_subtype.Set(6));
+        g_fake[0].devices = {MakePad(1, 0, "pad"), MakePad(2, 1, "kit")};
+        g_fake[0].subtypes[2] = 0x08;
+        g_fake[0].states[1] = Buttons(0);
+        g_fake[0].states[2] = Buttons(0);
+        REQUIRE(input.GetState(0).has_value());
+        g_fake[0].states[1] = Buttons(rex::hid::kPadA);
+        CHECK(input.GetState(0)->state.thumb_rx == INT16_MIN);
+        g_fake[0].states[1] = Buttons(0);
+        REQUIRE(input.GetState(0).has_value());
+        g_fake[0].states[2] = Buttons(rex::hid::kPadY);
+        g_fake[0].states[2].thumb_rx = 0x0014;
+        CHECK(input.GetState(0)->state.thumb_rx == 0x0014);
+        g_fake[0].states[2] = Buttons(0);
+        REQUIRE(input.GetState(0).has_value());
+        g_fake[0].states[1] = Buttons(rex::hid::kPadB);
+        CHECK(input.GetState(0)->state.thumb_rx == INT16_MIN);
+        g_fake[0].subtypes.clear();
+        REQUIRE(settings.gamepad_subtype.Set(0));
+        REQUIRE(settings.gamepad_whammy_rest.Set(false));
+      },
+      true);
 }
 
 REX_TEST_CASE("a pad resting off centre does not take a shared user from the one in play",

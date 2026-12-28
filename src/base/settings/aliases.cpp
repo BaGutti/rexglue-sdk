@@ -309,6 +309,7 @@ constexpr std::pair<const char*, const char*> kAliases[] = {
     {"gamepad_song_binds", "hid.sdl.gamepad_song_binds"},
     {"gamepad_strum_song_binds", "hid.sdl.gamepad_strum_song_binds"},
     {"gamepad_drum_song_binds", "hid.sdl.gamepad_drum_song_binds"},
+    {"midi_drums", "hid.sdl.midi_drums"},
     {"song_binds_every_instrument", "hid.song_binds_every_instrument"},
     {"keybind_song_only", "hid.keybind_song_only"},
     {"keybind_song_green", "hid.keybind_song_green"},

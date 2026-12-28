@@ -46,6 +46,7 @@
 #include "hid/input_internal.h"
 #include "hid/sdl3/gameinput_instruments.h"
 #include "hid/sdl3/input_timing.h"
+#include "hid/sdl3/midi_drums.h"
 
 namespace rex::hid::sdl3 {
 
@@ -986,6 +987,9 @@ struct SDL3InputDriver::State {
 
   std::atomic<bool> events_up{false};
   std::atomic<bool> gamepad_up{false};
+
+  /** hid.sdl.midi_drums: the MIDI kits, SDL's virtual controllers. */
+  midi::Drums midi_drums;
 
   /**
    * hid.sdl.poll_rate_hz: a thread that reads the controllers (SDL_UpdateJoysticks, which SDL
@@ -1960,6 +1964,9 @@ Result<void> SDL3InputDriver::Initialize(IDriverContext& context) {
         "change timed as it is read; for now measuring only ([input timing] lines every 30 s of use)",
         rate);
   }
+  if (state_->gamepad_up) {
+    state_->midi_drums.Start(midi_drums.Get());
+  }
   return {};
 }
 
@@ -1986,6 +1993,8 @@ void SDL3InputDriver::Shutdown() {
     state->poll_thread.join();
   }
   state->timing_on = false;
+  // The MIDI kits are SDL's virtual controllers: detached while its joysticks are up.
+  state->midi_drums.Stop();
   const Result<void> ran = state->context->RunOnUIThread([state]() {
     {
       std::lock_guard<std::mutex> guard(state->mutex);
@@ -2076,6 +2085,7 @@ void SDL3InputDriver::EnumerateDevices(std::vector<PadDevice>& out) {
     device.identity.guid = guid;
     device.whammy_bar = controller.whammy.axis >= 0 || controller.right_x_rest == RightXRest::kBar;
     device.whammy_rests = controller.right_x_rest == RightXRest::kBar;
+    device.with_keyboard = midi::IsKit(SDL_GetGamepadID(sdl));
     out.push_back(std::move(device));
   }
 }

@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <rex/input_keys.h>
@@ -47,6 +48,26 @@ inline constexpr u8 kSubtypeGuitar = 0x06;
 inline constexpr u8 kSubtypeGuitarAlternate = 0x07;
 inline constexpr u8 kSubtypeGuitarBass = 0x0B;
 inline constexpr u8 kSubtypeDrumKit = 0x08;
+
+/** XINPUT_CAPS_FFB_SUPPORTED, as the title API has it. */
+inline constexpr u16 kCapsForceFeedback = 0x0001;
+/** hid.guitar_subtype: each guitar as XInput tells it (XInputSubtypeOf). */
+inline constexpr i32 kGuitarSubtypeOwn = -1;
+
+/**
+ * The XInput subtype in a pad's GUID, 0 when SDL did not read the pad through XInput: SDL ends the
+ * GUID of an XInput pad with its driver's letter, 'x', and that subtype.
+ */
+inline u8 XInputSubtypeOf(std::string_view guid) {
+  constexpr size_t kGuidLength = 32;
+  if (guid.size() != kGuidLength || guid.substr(28, 2) != "78") {
+    return 0;
+  }
+  const auto digit = [](char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 0;
+  };
+  return static_cast<u8>(digit(guid[30]) << 4 | digit(guid[31]));
+}
 
 /** Reports whether a device subtype is a guitar's: Rock Band's, Guitar Hero's or a bass. */
 inline bool IsGuitarSubtype(u8 subtype) {

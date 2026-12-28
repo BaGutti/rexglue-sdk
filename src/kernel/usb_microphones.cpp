@@ -25,6 +25,7 @@
 #include <rex/logging/log_category.h>
 #include <rex/memory/endian.h>
 
+#include "kernel/apu.h"
 #include "kernel/thread_wait.h"
 #include "kernel/title_state.h"
 
@@ -116,6 +117,7 @@ Result<void> UsbMicrophones::Setup() {
   const f64 gains[kCount] = {settings.usb_microphone_1_gain.Get(),
                              settings.usb_microphone_2_gain.Get()};
   raw_ = settings.usb_microphone_raw.Get();
+  in_turn_ = settings.usb_microphone_in_turn.Get();
   for (u32 i = 0; i < kCount; ++i) {
     Slot& slot = slots_[i];
     slot.index = i;
@@ -210,7 +212,7 @@ X_STATUS UsbMicrophones::Request(u32 request_ptr) {
   const u16 code = memory::load_and_swap<u16>(block + kOffsetCode);
   const u16 handle = memory::load_and_swap<u16>(block + kOffsetHandle);
 
-  std::lock_guard<std::mutex> lock(mutex_);
+  std::unique_lock<std::mutex> lock(mutex_);
   Slot* slot = nullptr;
   for (Slot& candidate : slots_) {
     if (candidate.present && candidate.handle == handle) {
@@ -241,7 +243,14 @@ X_STATUS UsbMicrophones::Request(u32 request_ptr) {
       if (!slot->open || count == 0 || count > kMaxPackets) {
         return kStatusDeviceNotConnected;
       }
+      // A title asks for its next read as it takes the last one.
       slot->reads.push_back(request_ptr);
+      slot->untaken = false;
+      if (in_turn_ && slot->reads.front() != request_ptr) {
+        // The read that waited its turn ends here and now if its sound is there: the worker thread,
+        // on a busy processor, wakes up too late for a title that looks every few milliseconds.
+        CompleteRead(*slot, lock);
+      }
       break;
     }
     default:
@@ -257,6 +266,10 @@ X_STATUS UsbMicrophones::Request(u32 request_ptr) {
 }
 
 void UsbMicrophones::WorkerMain() {
+  if (audio_.GetSettings().thread_priority.Get()) {
+    // As the thread that plays the voice: the sound recorded waits for this one.
+    RaiseAudioThreadPriority("USB microphones");
+  }
   auto next_presence = std::chrono::steady_clock::now() + kPresenceInterval;
   std::vector<u32> failed_reads;
   while (worker_running_) {
@@ -325,6 +338,7 @@ void UsbMicrophones::RefreshPresence() {
     }
     slot.present = present[i];
     slot.open = false;
+    slot.untaken = false;
     slot.recording.reset();
     if (slot.present) {
       // A device plugged in again is a new device to the title, with a handle of its own.
@@ -387,6 +401,7 @@ void UsbMicrophones::Complete(const Pending& pending) {
         case kCodeOpen:
           slot.recording.reset();
           slot.open = OpenRecording(slot);
+          slot.untaken = false;
           slot.level_ms = 0;
           slot.level_peak = 0;
           status = slot.open ? X_STATUS_SUCCESS : kStatusDeviceNotConnected;
@@ -470,6 +485,14 @@ bool UsbMicrophones::CompleteRead(Slot& slot, std::unique_lock<std::mutex>& lock
   if (slot.reads.empty() || !slot.recording) {
     return false;
   }
+  // In turn: a title that keeps two reads and always looks at the first one first (the Guitar
+  // Heroes, from their audio callback) takes them the wrong way round when both have ended since it
+  // last looked and the second is the older. On the console they end 8 ms apart and it looks every
+  // 5.3 ms; a device here hands over 10 ms or more at a time, so two ended together every 40 ms and
+  // the voice was cut some 75 times a second.
+  if (in_turn_ && (slot.untaken || ending_read_)) {
+    return false;
+  }
   const u32 request_ptr = slot.reads.front();
   u8* block = Translate(request_ptr);
   const u32 count = memory::load_and_swap<u32>(block + kOffsetCount);
@@ -533,10 +556,13 @@ bool UsbMicrophones::CompleteRead(Slot& slot, std::unique_lock<std::mutex>& lock
     memory::store_and_swap<u16>(lengths + i * 2, static_cast<u16>(slot.packet_bytes));
   }
   slot.reads.pop_front();
+  slot.untaken = true;
+  ending_read_ = true;
 
   lock.unlock();
   CallCompletion(request_ptr, X_STATUS_SUCCESS, packet_statuses_ptr_, packet_lengths_ptr_);
   lock.lock();
+  ending_read_ = false;
   return true;
 }
 

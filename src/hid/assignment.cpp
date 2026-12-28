@@ -63,6 +63,23 @@ void AssignOrdinals(const std::vector<Device>& previous, std::vector<Device>& se
     fresh[i] = false;
   }
 
+  // An instrument played with the keyboard goes where the keyboard's pad is, to user 0, as it
+  // connects; the pad there takes its place. The first one, when there are several.
+  const auto is_first = [](const Device& device) {
+    return !device.synthetic && device.ordinal == 0;
+  };
+  const auto kit = std::ranges::find_if(
+      seen, [](const Device& device) { return !device.synthetic && device.pad.with_keyboard; });
+  const auto first = std::ranges::find_if(seen, is_first);
+  if (kit != seen.end() && kit->ordinal != 0 &&
+      std::ranges::none_of(previous, [&](const Device& device) { return device.key == kit->key; }) &&
+      (first == seen.end() || !first->pad.with_keyboard)) {
+    if (first != seen.end()) {
+      first->ordinal = kit->ordinal;
+    }
+    kit->ordinal = 0;
+  }
+
   std::ranges::stable_sort(seen,
                            [](const Device& a, const Device& b) { return a.ordinal < b.ordinal; });
 }

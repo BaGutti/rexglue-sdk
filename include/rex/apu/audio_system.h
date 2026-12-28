@@ -92,10 +92,10 @@ class REX_APU_API AudioSettings final : public SettingOwner {
               "it every 5333 us; the device frees frames in bursts",
               Range{0, 5000});
   REX_SETTING(bool, thread_priority, false,
-              "The audio threads (the audio worker, which runs a title's sound callback, and the "
-              "XMA decoder) in Windows' multimedia class \"Pro Audio\", as the sound device's own "
-              "thread: a busy PC holds them up less, and their lateness is what leaves the sound "
-              "behind (silence, lost blocks). Off: normal priority",
+              "The audio threads (the audio worker, which runs a title's sound callback, the "
+              "XMA decoder and the USB microphones' thread) in Windows' multimedia class \"Pro "
+              "Audio\", as the sound device's own thread: a busy PC holds them up less, and their "
+              "lateness is what leaves the sound behind (silence, lost blocks). Off: normal priority",
               kInitOnly);
   REX_SETTING(
       bool, keep_time, false,
@@ -144,6 +144,10 @@ class REX_APU_API AudioSettings final : public SettingOwner {
               "Record the microphones without the system's processing of a voice (automatic gain, "
               "noise suppression, echo cancellation: a raw stream where the driver offers one), as "
               "a title's pitch detector expects");
+  REX_SETTING(bool, usb_microphone_in_turn, false,
+              "End a microphone's read only once the title has taken the one before it, for a title "
+              "that looks at its reads in a fixed order (the Guitar Heroes): two that end between "
+              "two looks reach it the wrong way round, and the voice crackles");
 };
 
 /**

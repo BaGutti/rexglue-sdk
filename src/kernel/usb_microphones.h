@@ -33,8 +33,10 @@ class TitleRuntime;
  * console's USB stack does: the state (code 0, answered in place), open (1), the volume control's
  * transfers (2), the sample rate (4), reads of 1 ms packets (7) and the rates (8). A read ends when
  * the recording device has recorded its packets, 16-bit little-endian; what the title did not ask
- * for in time is dropped down to two reads' worth (at least 40 ms kept). The volume control is
- * fixed (its range is 0 to 0 dB): the player's gain is apu.usb_microphone_N_gain. Nothing runs
+ * for in time is dropped down to two reads' worth (at least 40 ms kept). With
+ * apu.usb_microphone_in_turn a read ends only once the title has taken the one before it: on the
+ * title's own thread, as it asks for another, when its sound is there already. The volume control
+ * is fixed (its range is 0 to 0 dB): the player's gain is apu.usb_microphone_N_gain. Nothing runs
  * while no microphone is configured.
  */
 class UsbMicrophones final : public NonCopyable {
@@ -84,6 +86,7 @@ class UsbMicrophones final : public NonCopyable {
     i32 level_peak = 0;
     std::unique_ptr<rex::apu::IAudioRecording> recording;
     std::deque<u32> reads;
+    bool untaken = false; /**< A read ended and the title has not asked for another since. */
   };
 
   void WorkerMain();
@@ -99,6 +102,8 @@ class UsbMicrophones final : public NonCopyable {
   rex::apu::IAudioSystem& audio_;
   bool enabled_ = false;
   bool raw_ = true;
+  bool in_turn_ = false;
+  bool ending_read_ = false; /**< A read's completion routine is running. */
 
   std::mutex mutex_;
   std::array<Slot, kCount> slots_;

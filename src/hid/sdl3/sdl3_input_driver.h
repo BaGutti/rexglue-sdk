@@ -131,6 +131,18 @@ class SDL3InputDriver final : public IInputDriver, public SettingOwner {
       "bar first moves. For a title that plays guitars; in another the bar at rest is the "
       "stick held left");
 
+  REX_SETTING(
+      std::string, midi_drums, "",
+      "MIDI drum kits (an electronic kit's module) played as an Xbox 360 Guitar Hero kit, with "
+      "the hits' strength: sections 'input:note=lane,...' joined by ';', input the MIDI input's "
+      "name (as the log's [midi] lines give it), note 0-127, lane red yellow blue orange green "
+      "kick or none, for the notes that are not on General MIDI's (snare red, hi-hat yellow, the "
+      "first tom blue, the others green, crashes and ride orange); least=N leaves out the hits "
+      "weaker than N (10); off keeps a kit's section and does not play it. A kit has no buttons "
+      "for menus: the keyboard's pad (hid.mnk_mode) plays beside it, on user 0. Windows. Empty: no "
+      "MIDI input is looked at. A launcher writes it",
+      kInitOnly);
+
   SDL3InputDriver();
 
   std::string_view GetName() const override;

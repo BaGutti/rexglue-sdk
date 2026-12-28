@@ -149,6 +149,11 @@ struct PadDevice {
    * Guitar Hero III's layout, so that a controller's calibrated bar plays on its buttons for songs.
    */
   bool whammy_rests = false;
+  /**
+   * An instrument without buttons for menus (a MIDI drum kit): the keyboard's pad plays beside it.
+   * The two are user 0's, and the title is told of one instrument whichever was used last.
+   */
+  bool with_keyboard = false;
 };
 
 }  // namespace rex::hid
