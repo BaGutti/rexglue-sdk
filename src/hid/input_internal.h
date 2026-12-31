@@ -231,10 +231,18 @@ bool IsSamePad(const rex::hid::PadIdentity& a, const rex::hid::PadIdentity& b);
  * Tracks the device of each user that last changed: a button newly pressed, a trigger or a stick
  * leaving its rest. A device that rests off centre (pedals, a throttle, a whammy bar at -32768)
  * does not take over at every read, nor stick drift within the dead zone.
+ *
+ * While a song is played on another device's buttons for songs, only a button or a trigger takes
+ * over: a guitar's bar or tilt moved where it lies would end the song's layout for a read. A device
+ * whose frets are bound to a stick has them as buttons or triggers in its song state.
  */
 class ActiveDeviceTracker {
  public:
-  void Observe(u32 user, const DeviceKey& key, const rex::hid::PadState& state);
+  /**
+   * @param sticks False when a stick alone does not make the device the user's.
+   * @return True when the device takes the user from another one.
+   */
+  bool Observe(u32 user, const DeviceKey& key, const rex::hid::PadState& state, bool sticks = true);
   bool GetActive(u32 user, DeviceKey& out) const;
   void Forget(const DeviceKey& key);
 

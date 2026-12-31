@@ -81,9 +81,10 @@ bool IsSamePad(const rex::hid::PadIdentity& a, const rex::hid::PadIdentity& b) {
          a.serial == b.serial;
 }
 
-void ActiveDeviceTracker::Observe(u32 user, const DeviceKey& key, const rex::hid::PadState& state) {
+bool ActiveDeviceTracker::Observe(u32 user, const DeviceKey& key, const rex::hid::PadState& state,
+                                  bool sticks) {
   if (user >= kMaxUsers) {
-    return;
+    return false;
   }
   // A device's first read finds its triggers and sticks at rest; its buttons rest released.
   auto it = std::ranges::find_if(previous_, [&](const auto& entry) { return entry.first == key; });
@@ -102,16 +103,20 @@ void ActiveDeviceTracker::Observe(u32 user, const DeviceKey& key, const rex::hid
   const auto stick_left_rest = [](i16 was, i16 now) {
     return !PastDeadzone(was) && PastDeadzone(now);
   };
+  const bool stick_moved = stick_left_rest(before.thumb_lx, state.thumb_lx) ||
+                           stick_left_rest(before.thumb_ly, state.thumb_ly) ||
+                           stick_left_rest(before.thumb_rx, state.thumb_rx) ||
+                           stick_left_rest(before.thumb_ry, state.thumb_ry);
   const bool moved = pressed != 0 || trigger_left_rest(before.left_trigger, state.left_trigger) ||
                      trigger_left_rest(before.right_trigger, state.right_trigger) ||
-                     stick_left_rest(before.thumb_lx, state.thumb_lx) ||
-                     stick_left_rest(before.thumb_ly, state.thumb_ly) ||
-                     stick_left_rest(before.thumb_rx, state.thumb_rx) ||
-                     stick_left_rest(before.thumb_ry, state.thumb_ry);
-  if (moved) {
-    active_[user] = key;
-    has_[user] = true;
+                     (sticks && stick_moved);
+  if (!moved) {
+    return false;
   }
+  const bool taken = has_[user] && !(active_[user] == key);
+  active_[user] = key;
+  has_[user] = true;
+  return taken;
 }
 
 bool ActiveDeviceTracker::GetActive(u32 user, DeviceKey& out) const {

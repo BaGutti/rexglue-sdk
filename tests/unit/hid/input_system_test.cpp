@@ -1637,3 +1637,126 @@ REX_TEST_CASE(
   REQUIRE(settings.gamepad_subtype.Set(0));
   app.Shutdown();
 }
+
+REX_TEST_CASE("in a song on a pad's own buttons a stick alone of another device does not take over",
+              "[hid]") {
+  Run(
+      "fake_a",
+      [](rex::hid::IInputSystem& input) {
+        rex::hid::InputSettings& settings = input.GetSettings();
+        REQUIRE(settings.gamepad_subtype.Set(6));
+        REQUIRE(settings.gamepad_guitar_layout.Set("gh3"));
+        // A pad on Guitar Hero III's layout, and a real guitar with its bar at rest.
+        g_fake[0].devices = {MakePad(1, 0), MakePad(2, 1)};
+        g_fake[0].subtypes[2] = 0x06;
+        g_fake[0].states[1] = Buttons(0);
+        g_fake[0].states[2] = Buttons(0);
+        g_fake[0].states[2].thumb_rx = INT16_MIN;
+        g_song_gate_open = true;
+        input.SetTapGate(&SongGate);
+        REQUIRE(input.GetState(0).has_value());
+        // A note held on the pad.
+        g_fake[0].states[1] = Buttons(rex::hid::kPadA);
+        REQUIRE(input.GetState(0).has_value());
+        REQUIRE(input.PlaysGh3Layout(0));
+
+        // The guitar's bar through its middle and pressed, then its tilt.
+        for (const i16 bar : {i16{0}, i16{20000}, i16{0}, i16{INT16_MIN}}) {
+          g_fake[0].states[2].thumb_rx = bar;
+          auto read = input.GetState(0);
+          REQUIRE(read.has_value());
+          CHECK(input.PlaysGh3Layout(0));
+          CHECK(read->state.buttons == rex::hid::kPadA);
+          CHECK(read->state.thumb_rx == 0);
+        }
+        g_fake[0].states[2].thumb_ry = 30000;
+        REQUIRE(input.GetState(0).has_value());
+        CHECK(input.PlaysGh3Layout(0));
+        g_fake[0].states[2].thumb_ry = 0;
+        REQUIRE(input.GetState(0).has_value());
+
+        // A fret, or the strum: the guitar is played.
+        for (const u16 button : {rex::hid::kPadB, rex::hid::kPadDPadDown}) {
+          g_fake[0].states[2].buttons = button;
+          REQUIRE(input.GetState(0).has_value());
+          CHECK_FALSE(input.PlaysGh3Layout(0));
+          g_fake[0].states[2].buttons = 0;
+          g_fake[0].states[1] = Buttons(0);
+          REQUIRE(input.GetState(0).has_value());
+          g_fake[0].states[1] = Buttons(rex::hid::kPadA);
+          REQUIRE(input.GetState(0).has_value());
+          CHECK(input.PlaysGh3Layout(0));
+        }
+
+        // A fret read as a trigger takes over too.
+        g_fake[0].states[2].left_trigger = 0xFF;
+        REQUIRE(input.GetState(0).has_value());
+        CHECK_FALSE(input.PlaysGh3Layout(0));
+        g_fake[0].states[2].left_trigger = 0;
+
+        // The menus: the stick takes over as before.
+        g_fake[0].states[1] = Buttons(0);
+        REQUIRE(input.GetState(0).has_value());
+        g_fake[0].states[1] = Buttons(rex::hid::kPadA);
+        REQUIRE(input.GetState(0).has_value());
+        REQUIRE(input.PlaysGh3Layout(0));
+        g_song_gate_open = false;
+        g_fake[0].states[2].thumb_ry = 30000;
+        REQUIRE(input.GetState(0).has_value());
+        CHECK_FALSE(input.PlaysGh3Layout(0));
+
+        input.SetTapGate(nullptr);
+        REQUIRE(settings.gamepad_guitar_layout.Set("guitar"));
+        REQUIRE(settings.gamepad_subtype.Set(0));
+        g_fake[0].subtypes.clear();
+      },
+      true);
+}
+
+REX_TEST_CASE("in a song a pad whose frets are on a stick takes over with them", "[hid]") {
+  Run(
+      "fake_a",
+      [](rex::hid::IInputSystem& input) {
+        rex::hid::InputSettings& settings = input.GetSettings();
+        REQUIRE(settings.gamepad_subtype.Set(6));
+        REQUIRE(settings.gamepad_guitar_layout.Set("gh3"));
+        // Two pads on Guitar Hero III's layout; the second has its green fret on the left stick.
+        g_fake[0].devices = {MakePad(1, 0), MakePad(2, 1)};
+        g_fake[0].states[1] = Buttons(0);
+        g_fake[0].states[2] = Buttons(0);
+        g_fake[0].song_states[2] = Buttons(0);
+        g_song_gate_open = true;
+        input.SetTapGate(&SongGate);
+        REQUIRE(input.GetState(0).has_value());
+        g_fake[0].states[1] = Buttons(rex::hid::kPadA);
+        REQUIRE(input.GetState(0).has_value());
+        g_fake[0].states[1] = Buttons(0);
+        REQUIRE(input.GetState(0).has_value());
+
+        WarningSink sink;
+        {
+          auto sink_guard = REX_LOGGER().AddSink(sink);
+          g_fake[0].states[2].thumb_ly = 30000;
+          g_fake[0].song_states[2].left_trigger = 0xFF;
+          auto read = input.GetState(0);
+          REQUIRE(read.has_value());
+          CHECK(read->state.left_trigger == 0xFF);
+          REX_LOGGER().Flush();
+        }
+        // The log says what moved.
+        int lines = 0;
+        for (const std::string& line : sink.Take()) {
+          if (line.find("another device played in a song") != std::string::npos) {
+            ++lines;
+            CHECK(line.find("triggers 255 0") != std::string::npos);
+          }
+        }
+        CHECK(lines == 1);
+
+        input.SetTapGate(nullptr);
+        g_fake[0].song_states.clear();
+        REQUIRE(settings.gamepad_guitar_layout.Set("guitar"));
+        REQUIRE(settings.gamepad_subtype.Set(0));
+      },
+      true);
+}
