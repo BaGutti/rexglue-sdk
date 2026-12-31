@@ -44,6 +44,8 @@ struct FakeState {
 
   std::vector<rex::hid::PadDevice> devices;
   std::map<u64, rex::hid::PadState> states;
+  /** Each pad's state in a song on its buttons for songs, the one above when absent. */
+  std::map<u64, rex::hid::PadState> song_states;
   std::map<u64, u16> presses;
   /** Each pad's device subtype, a gamepad (1) when absent. */
   std::map<u64, u8> subtypes;
@@ -75,6 +77,11 @@ class FakeDriver final : public rex::hid::IInputDriver {
       return rex::Err<rex::hid::PadState>(rex::ErrorCategory::kNotFound, "gone");
     }
     return found->second;
+  }
+  rex::Result<rex::hid::PadState> GetDeviceSongState(rex::hid::PadDeviceID id,
+                                                     rex::hid::SongMode) override {
+    auto found = g_fake[N].song_states.find(id.value);
+    return found == g_fake[N].song_states.end() ? GetDeviceState(id) : found->second;
   }
   u16 TakeDevicePresses(rex::hid::PadDeviceID id) override {
     return std::exchange(g_fake[N].presses[id.value], u16{0});

@@ -523,8 +523,15 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user, bool* blo
       state->buttons = ApplyTapsLocked(*device, state->buttons);
     }
     // The controller in the player's hands, judged on the stick's own value: a stick read as a bar
-    // at rest is not moved.
-    active.Observe(user, key, *state);
+    // at rest is not moved. In a song on the chosen device's buttons for songs, another one's stick
+    // (a guitar's bar or tilt) does not take it over.
+    if (active.Observe(user, key, *state, !song_layout || key == chosen_key) && song_layout) {
+      REXHID_INFO(
+          "User {}: another device played in a song: buttons {:04X}, triggers {} {}, sticks {} {} "
+          "{} {}",
+          user, state->buttons, state->left_trigger, state->right_trigger, state->thumb_lx,
+          state->thumb_ly, state->thumb_rx, state->thumb_ry);
+    }
     if (song_layout && !song) {
       continue;
     }
