@@ -277,6 +277,11 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
   return ret == 0;
 }
 
+// VirtualQuery counts a region from the start of the address's page, so this file does too.
+[[maybe_unused]] static uintptr_t PageStart(const void* address) {
+  return reinterpret_cast<uintptr_t>(address) & ~(uintptr_t{GetPageSize()} - 1);
+}
+
 bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
 #if REX_PLATFORM_MAC
   mach_vm_address_t address = reinterpret_cast<mach_vm_address_t>(base_address);
@@ -295,8 +300,7 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
     return false;
   }
 
-  length = static_cast<size_t>((address + region_size) -
-                               reinterpret_cast<mach_vm_address_t>(base_address));
+  length = static_cast<size_t>((address + region_size) - PageStart(base_address));
 
   if ((info.protection & (VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE)) ==
       (VM_PROT_READ | VM_PROT_WRITE | VM_PROT_EXECUTE)) {
@@ -325,8 +329,7 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
     return false;
   }
 
-  const uintptr_t addr = reinterpret_cast<uintptr_t>(base_address);
-  length = static_cast<size_t>(e.end - addr);
+  length = static_cast<size_t>(e.end - PageStart(base_address));
   access_out = PermsToPageAccess(e.perms);
 
   return true;
