@@ -1612,14 +1612,16 @@ REX_TEST_CASE(
   REQUIRE(input.GetState(0).has_value());
   CHECK_FALSE(input.PlaysGh3Layout(0));
   REQUIRE(settings.keyboard_guitar_layout.Set("gh3"));
+  // The title's gate first, closed: without one every read is a song's, and the key held below
+  // would be one held when the song's buttons are left.
+  g_song_gate_open = false;
+  input.SetTapGate(&SongGate);
   // The keyboard pressed: it is the device in the player's hands.
   rex::test_ui::DeliverKey(rex::InputEvent::Type::kKeyDown, rex::VirtualKey::kSpace);
   app.Pump();
   REQUIRE(input.GetState(0).has_value());
   CHECK(input.PlaysGh3Layout(0));
   // The menus: the pad's controls.
-  g_song_gate_open = false;
-  input.SetTapGate(&SongGate);
   auto menu = input.GetState(0);
   REQUIRE(menu.has_value());
   CHECK(menu->state.buttons == rex::hid::kPadA);
