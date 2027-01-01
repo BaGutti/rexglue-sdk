@@ -207,6 +207,11 @@ struct InputSystem::State {
    * the host filter either, which could hold one back and give it to the title later.
    */
   std::array<u16, detail::kMaxUsers> held_over{};
+  /**
+   * Whether the user's last read was on the buttons for songs (ReadRawLocked): the read that
+   * leaves them holds over what is held.
+   */
+  std::array<bool, detail::kMaxUsers> song_layout_was{};
   std::array<u16, detail::kMaxUsers> presses{};
   std::array<u32, detail::kMaxUsers> packet{};
   std::array<rex::hid::PadState, detail::kMaxUsers> last_state{};
@@ -493,6 +498,11 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user, bool* blo
       ChooseDeviceLocked(user, chosen_key) ? FindDeviceLocked(chosen_key) : nullptr;
   const bool song_layout =
       chosen && SongModeOf(*chosen) != rex::hid::SongMode::kNone && TapGateOpen();
+  // The song's buttons left for the menus' (a pause): a key held through the change is another
+  // button now (the green fret on a trigger becomes A), which is no press of the menu that opens.
+  // It counts again once released.
+  const bool left_song = song_layout_was[user] && !song_layout;
+  song_layout_was[user] = song_layout;
   for (const detail::DeviceKey& key : users[user]) {
     const detail::Device* known = FindDeviceLocked(key);
     const rex::hid::SongMode mode = known ? SongModeOf(*known) : rex::hid::SongMode::kNone;
@@ -538,7 +548,7 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user, bool* blo
       pressed |= static_cast<u16>(state->buttons & ~device->seen_buttons);
       device->seen_buttons = state->buttons;
     }
-    if (!blocked && !releasing && !neutral) {
+    if (!blocked && !releasing && !neutral && !left_song) {
       presses[user] |= pressed;
     }
     if (!any) {
@@ -564,6 +574,10 @@ Result<rex::hid::PadState> InputSystem::State::ReadRawLocked(u32 user, bool* blo
                          owner.GetSettings().right_stick_deadzone.Get());
   if (releasing) {
     release_pending.fetch_and(~user_bit);
+    consumed[user] |= merged.buttons;
+    held_over[user] |= merged.buttons;
+  }
+  if (left_song) {
     consumed[user] |= merged.buttons;
     held_over[user] |= merged.buttons;
   }

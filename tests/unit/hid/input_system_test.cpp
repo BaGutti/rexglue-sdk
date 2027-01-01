@@ -1630,6 +1630,24 @@ REX_TEST_CASE(
   REQUIRE(song.has_value());
   CHECK(song->state.buttons == 0);
   CHECK(song->state.left_trigger == 0xFF);
+  // The pause opens with the fret still held: it is no A of the menu, and no press of it.
+  g_song_gate_open = false;
+  auto paused = input.GetState(0);
+  REQUIRE(paused.has_value());
+  CHECK(paused->state.buttons == 0);
+  CHECK(paused->state.left_trigger == 0);
+  auto still = input.GetState(0);
+  REQUIRE(still.has_value());
+  CHECK(still->state.buttons == 0);
+  // Released and pressed again: the menu's A.
+  rex::test_ui::DeliverKey(rex::InputEvent::Type::kKeyUp, rex::VirtualKey::kSpace);
+  app.Pump();
+  REQUIRE(input.GetState(0).has_value());
+  rex::test_ui::DeliverKey(rex::InputEvent::Type::kKeyDown, rex::VirtualKey::kSpace);
+  app.Pump();
+  auto again = input.GetState(0);
+  REQUIRE(again.has_value());
+  CHECK(again->state.buttons == rex::hid::kPadA);
   rex::test_ui::DeliverKey(rex::InputEvent::Type::kKeyUp, rex::VirtualKey::kSpace);
   app.Pump();
   input.SetTapGate(nullptr);
