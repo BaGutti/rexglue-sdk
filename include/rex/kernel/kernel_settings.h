@@ -70,7 +70,7 @@ class REX_KERNEL_API KernelSettings final : public SettingOwner {
   REX_SETTING(bool, online_steam, false,
               "Online play through Steam (Steam running and signed in): the Steam friends running "
               "this title in its friends list, invites, and Valve's relays, so no port is opened. "
-              "Steam runs in rexsteam.exe, next to the title, as app 480 (Spacewar), which Steam "
+              "Steam runs in rexsteam, next to the title, as app 480 (Spacewar), which Steam "
               "shows to the friends",
               kLockedInGame);
   REX_SETTING(bool, online_upnp, true,

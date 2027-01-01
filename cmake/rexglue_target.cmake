@@ -456,11 +456,12 @@ set(REXGLUE_GAMEINPUT_REDIST_MSI
     CACHE FILEPATH "Microsoft GameInput's GameInputRedist.msi to put next to the game"
 )
 
-# Steam's steam_api64.dll (the Steamworks SDK's redistributable_bin/win64), staged next to each host
-# with the Steam helper rexsteam.exe, which loads it (kernel.online_steam). The title never does.
+# Steam's steam_api64.dll (the Steamworks SDK's redistributable_bin/win64) or, on Linux,
+# libsteam_api.so (redistributable_bin/linux64), staged next to each host with the Steam helper
+# rexsteam, which loads it by that name (kernel.online_steam). The title never does.
 set(REXGLUE_STEAM_API_DLL
     ""
-    CACHE FILEPATH "Steam's steam_api64.dll to put next to the game, for its Steam helper"
+    CACHE FILEPATH "Steam's steam_api64.dll or libsteam_api.so to put next to the game, for its helper"
 )
 
 # rexglue_get_runtime_files(<host_target> <out_var>)
@@ -550,8 +551,8 @@ function (_rexglue_stage_runtime_files target_name)
   endif ()
 
   # The Steam helper of online play (kernel.online_steam), a process the title starts from its own
-  # folder, and Steam's DLL when REXGLUE_STEAM_API_DLL names it.
-  if (WIN32 AND NOT "rexsteam" IN_LIST excluded)
+  # folder, and Steam's library when REXGLUE_STEAM_API_DLL names it.
+  if ((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND NOT "rexsteam" IN_LIST excluded)
     if (TARGET rexsteam)
       add_dependencies(${target_name} rexsteam)
       _rexglue_stage_library(stage_commands ${target_name} rexsteam)
