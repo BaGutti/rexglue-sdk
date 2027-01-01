@@ -66,6 +66,20 @@ REX_TEST_CASE("QueryProtect reports the protection of read only, read write and 
   CHECK(AccessOf(no_access.address) == rex::memory::PageAccess::kNoAccess);
 }
 
+REX_TEST_CASE("QueryProtect counts the length from the start of the address's page", "[base]") {
+  const Mapping mapped(PROT_READ);
+  REQUIRE(mapped.address != MAP_FAILED);
+  for (const size_t offset : {size_t{0}, size_t{8}, mapped.size / 2, mapped.size - 8}) {
+    size_t from_page = 0;
+    size_t from_address = 0;
+    rex::memory::PageAccess access{};
+    REQUIRE(rex::memory::QueryProtect(mapped.address, from_page, access));
+    REQUIRE(rex::memory::QueryProtect(static_cast<char*>(mapped.address) + offset, from_address,
+                                      access));
+    CHECK(from_address == from_page);
+  }
+}
+
 REX_TEST_CASE(
     "A mapped file with a path longer than the line buffer keeps its fields and the next line",
     "[base]") {

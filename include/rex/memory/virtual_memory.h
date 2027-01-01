@@ -100,7 +100,8 @@ REX_API bool Protect(void* base_address, size_t length, PageAccess access,
  * Returns the access rights of the region that holds an address.
  *
  * @param base_address Address inside the region.
- * @param length Receives the byte count of consecutive pages with the same access rights.
+ * @param length Receives the byte count of consecutive pages with the same access rights,
+ *               counted from the start of base_address's page.
  * @param out_access Receives the access rights.
  */
 REX_API bool QueryProtect(void* base_address, size_t& length, PageAccess& out_access);
