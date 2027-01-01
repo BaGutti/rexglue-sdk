@@ -112,7 +112,7 @@ void SteamBridge::Attach(VirtualNet* net, SessionService* sessions) {
 }
 
 bool SteamBridge::Start(u32 title, u32 protocol, u64 xuid, const std::string& name,
-                        Launcher launcher) {
+                        Launcher launcher, u32 answer_ms) {
   {
     std::lock_guard lock(mutex_);
     title_ = title;
@@ -123,6 +123,7 @@ bool SteamBridge::Start(u32 title, u32 protocol, u64 xuid, const std::string& na
   const bool started = launcher ? launcher(port_, token_) : LaunchRexsteam(port_, token_);
   std::lock_guard lock(mutex_);
   started_ = started;
+  answer_due_ms_ = NowMs() + answer_ms;
   return started;
 }
 
@@ -170,6 +171,12 @@ void SteamBridge::Poll(u32 timeout_ms, const Receive& receive) {
   std::lock_guard lock(mutex_);
   if (started_ && helper_.IsValid() && !ready_ && !failed_ && NowMs() >= next_hello_ms_) {
     SendHello();
+  }
+  if (started_ && !ready_ && !failed_ && !overdue_ && NowMs() >= answer_due_ms_) {
+    overdue_ = true;
+    REXXAM_WARN("Online play: {}, friends cannot be seen or invited until then",
+                helper_.IsValid() ? "Steam does not answer yet (is it starting or stuck?)"
+                                  : "rexsteam, the Steam helper, does not answer yet");
   }
 }
 
@@ -304,6 +311,11 @@ void SteamBridge::OnHelper(const u8* data, size_t size, const Endpoint& from,
 bool SteamBridge::IsReady() const {
   std::lock_guard lock(mutex_);
   return ready_;
+}
+
+bool SteamBridge::IsOverdue() const {
+  std::lock_guard lock(mutex_);
+  return overdue_;
 }
 
 u64 SteamBridge::GetSelfSteamID() const {
