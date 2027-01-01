@@ -6,13 +6,15 @@
  *              the recomp branch of ElGuslml/rexglue-sdk (RECOMP.md, change 93).
  *
  * Written from Valve's public steam_api_flat.h (SDK 1.6x) so that the SDK builds without the
- * Steamworks SDK: the functions are resolved one by one from steam_api64.dll at run time, and the
- * structures below are the callbacks' (Windows: 8-byte packing, VALVE_CALLBACK_PACK_LARGE; the
- * sizes are checked).
+ * Steamworks SDK: the functions are resolved one by one from steam_api64.dll (libsteam_api.so on
+ * Linux) at run time, and the structures below are the callbacks'. Valve packs them to 8 bytes on
+ * Windows (VALVE_CALLBACK_PACK_LARGE) and to 4 on Linux and macOS (VALVE_CALLBACK_PACK_SMALL), so
+ * several have another size there; the sizes of both are checked.
  */
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace rex::xam::online::steam_flat {
@@ -44,14 +46,27 @@ constexpr int kConfigIceEnable = 104;  // k_ESteamNetworkingConfig_P2P_Transport
 constexpr int kConfigScopeGlobal = 1;
 constexpr int kConfigTypeInt32 = 1;
 
+/** A structure's size in Valve's library of the system this builds for. */
+constexpr size_t Sized([[maybe_unused]] size_t windows, [[maybe_unused]] size_t others) {
+#if defined(_WIN32)
+  return windows;
+#else
+  return others;
+#endif
+}
+
+#if defined(_WIN32)
 #pragma pack(push, 8)
+#else
+#pragma pack(push, 4)
+#endif
 struct CallbackMsg {
   HSteamUser user;
   int callback;
   uint8_t* param;
   int param_size;
 };
-static_assert(sizeof(CallbackMsg) == 24);
+static_assert(sizeof(CallbackMsg) == Sized(24, 20));
 
 // SteamAPICallCompleted_t
 struct ApiCallCompleted {
@@ -80,6 +95,7 @@ struct NetworkingMessage {
   uint32_t connection;
   NetworkingIdentity peer;
 };
+static_assert(offsetof(NetworkingMessage, peer) == 16);
 
 // FriendGameInfo_t
 struct FriendGameInfo {
@@ -97,6 +113,7 @@ struct PersonaStateChange {
   uint64_t steam_id;
   int flags;
 };
+static_assert(sizeof(PersonaStateChange) == Sized(16, 12));
 // GameLobbyJoinRequested_t
 struct GameLobbyJoinRequested {
   static constexpr int kId = 333;
@@ -125,7 +142,7 @@ struct LobbyEnter {
   bool locked;
   uint32_t response;
 };
-static_assert(sizeof(LobbyEnter) == 24);
+static_assert(sizeof(LobbyEnter) == Sized(24, 20));
 // LobbyDataUpdate_t
 struct LobbyDataUpdate {
   static constexpr int kId = 505;
@@ -133,6 +150,7 @@ struct LobbyDataUpdate {
   uint64_t member;
   uint8_t success;
 };
+static_assert(sizeof(LobbyDataUpdate) == Sized(24, 20));
 // LobbyChatUpdate_t
 struct LobbyChatUpdate {
   static constexpr int kId = 506;
@@ -141,14 +159,15 @@ struct LobbyChatUpdate {
   uint64_t making_change;
   uint32_t state_change;
 };
-static_assert(sizeof(LobbyChatUpdate) == 32);
+static_assert(sizeof(LobbyChatUpdate) == Sized(32, 28));
 // LobbyCreated_t
 struct LobbyCreated {
   static constexpr int kId = 513;
   int result;
   uint64_t lobby;
 };
-static_assert(sizeof(LobbyCreated) == 16);
+static_assert(sizeof(LobbyCreated) == Sized(16, 12));
+static_assert(offsetof(LobbyCreated, lobby) == Sized(8, 4));
 // SteamNetworkingMessagesSessionRequest_t
 struct SessionRequest {
   static constexpr int kId = 1251;

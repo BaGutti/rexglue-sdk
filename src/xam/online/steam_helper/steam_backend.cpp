@@ -1,7 +1,7 @@
 /**
  * @file        xam/online/steam_helper/steam_backend.cpp
- * @brief       The Steam helper's Steam: steam_api64.dll next to rexsteam.exe, its flat API
- * resolved at run time (steam_flat.h)
+ * @brief       The Steam helper's Steam: steam_api64.dll next to rexsteam.exe (libsteam_api.so next
+ *              to rexsteam on Linux), its flat API resolved at run time (steam_flat.h)
  *
  * @license     BSD 3-Clause License, as the rest of the SDK (LICENSE in the project root). Added on
  *              the recomp branch of ElGuslml/rexglue-sdk (RECOMP.md, change 93).
@@ -124,7 +124,7 @@ class SteamBackend final : public Backend {
     networking_ = static_cast<ISteamNetworkingUtils*>(
         accessor({"SteamAPI_SteamNetworkingUtils_SteamAPI_v004"}));
     if (!pipe_ || !user_ || !friends_ || !utils_ || !matchmaking_ || !messages_ || !networking_) {
-      *error = "this steam_api64.dll lacks an interface rexsteam needs";
+      *error = "this " + dll.filename().string() + " lacks an interface rexsteam needs";
       return false;
     }
     if (SteamAPI_ISteamUtils_GetAppID(utils_) != steam_link::kAppId) {
