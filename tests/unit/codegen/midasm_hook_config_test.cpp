@@ -36,11 +36,11 @@ RecompilerConfig HookConfig(std::vector<std::string> registers) {
 
 }  // namespace
 
-REX_TEST_CASE("A mid function hook cannot take r1", "[codegen][midasm]") {
+// A hook that takes r1 gets the value from before the move under the red zone (hook_r1, change 144).
+REX_TEST_CASE("A mid function hook may take r1", "[codegen][midasm]") {
   auto result = HookConfig({"r3", "r1"}).Validate();
-  CHECK_FALSE(result.valid);
-  CHECK(HasError(result, "TestHook"));
-  CHECK(HasError(result, "r1"));
+  CHECK(result.valid);
+  CHECK_FALSE(HasError(result, "r1"));
 }
 
 REX_TEST_CASE("A mid function hook may take other registers", "[codegen][midasm]") {
