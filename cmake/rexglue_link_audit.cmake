@@ -287,8 +287,9 @@ rexglue_audit_export_visibility()
 # builds, since a binary without them frees blocks of other binaries with the CRT.
 function (rexglue_audit_host_allocator)
   # This one models a library that is no module of the SDK, and has no forwarders. The Steam
-  # helper is a process of its own that loads no SDK binary, so it shares no heap blocks.
-  set(allocator_exempt rexmod-test-nomodule rexsteam)
+  # helper is a process of its own that loads no SDK binary, so it shares no heap blocks; its
+  # stand-in for Valve's library in the tests is loaded by it alone.
+  set(allocator_exempt rexmod-test-nomodule rexsteam rex-test-steam-standin)
   _rexglue_collect_targets("${PROJECT_SOURCE_DIR}" all_targets)
   _rexglue_collect_targets("${PROJECT_SOURCE_DIR}/thirdparty" third_party)
   set(missing "")

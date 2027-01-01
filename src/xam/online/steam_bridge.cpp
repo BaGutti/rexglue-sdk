@@ -21,6 +21,10 @@
 
 #if REX_PLATFORM_WIN32
 #include <Windows.h>
+#else
+#include <rex/platform/file.h>
+
+#include "xam/online/steam_launch.h"
 #endif
 
 namespace rex::xam::online {
@@ -37,7 +41,7 @@ i64 NowMs() {
 
 constexpr u32 kLoopback = 0x7F000001;
 
-/** Starts rexsteam.exe from the executable's folder, for the title's port and token. */
+/** Starts rexsteam from the executable's folder, for the title's port and token. */
 bool LaunchRexsteam(u16 port, u64 token) {
 #if REX_PLATFORM_WIN32
   wchar_t path[MAX_PATH * 4] = {};
@@ -62,10 +66,12 @@ bool LaunchRexsteam(u16 port, u64 token) {
   CloseHandle(process.hProcess);
   return true;
 #else
-  (void)port;
-  (void)token;
-  REXXAM_ERROR("Online play: Steam is not supported on this platform yet");
-  return false;
+  std::string error;
+  if (!LaunchSteamHelper(rex::platform::GetExecutableFolder(), port, token, &error)) {
+    REXXAM_ERROR("Online play: rexsteam could not start ({}), Steam is off", error);
+    return false;
+  }
+  return true;
 #endif
 }
 

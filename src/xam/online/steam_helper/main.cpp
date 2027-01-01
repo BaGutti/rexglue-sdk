@@ -26,8 +26,12 @@
 #include <Windows.h>
 #include <timeapi.h>
 #else
+#include <poll.h>
 #include <signal.h>
 #include <unistd.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace {
@@ -73,6 +77,16 @@ int main(int argc, char** argv) {
 #else
   if (parent) {
     options.parent_alive = [parent] { return kill(pid_t(parent), 0) == 0; };
+#if defined(__linux__) && defined(SYS_pidfd_open)
+    // The process itself and not its number, which another may take later (Linux 5.3).
+    const int process = int(syscall(SYS_pidfd_open, pid_t(parent), 0u));
+    if (process >= 0) {
+      options.parent_alive = [process] {
+        pollfd ended{process, POLLIN, 0};
+        return poll(&ended, 1, 0) <= 0;
+      };
+    }
+#endif
   }
 #endif
   auto backend = CreateSteamBackend(ExecutableFolder());
