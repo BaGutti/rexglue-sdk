@@ -55,12 +55,12 @@ struct Friend {
 // The stand-in's state file, one for each test.
 struct Steam {
   Steam() {
-    char name[] = "/tmp/rex_steam_XXXXXX";
-    const int file = mkstemp(name);
+    std::string name = (std::filesystem::temp_directory_path() / "rex_steam_XXXXXX").string();
+    const int file = mkstemp(name.data());
     REQUIRE(file >= 0);
     close(file);
     path = name;
-    setenv("REX_STEAM_STANDIN_STATE", name, 1);
+    setenv("REX_STEAM_STANDIN_STATE", name.c_str(), 1);
   }
   ~Steam() {
     unsetenv("REX_STEAM_STANDIN_STATE");
@@ -228,6 +228,16 @@ std::string StatusOf(pid_t pid, const std::string& name) {
   return {};
 }
 
+/** This process's children, one line a thread; other tests may have left some. */
+std::string Children() {
+  std::string all;
+  for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+    std::ifstream file(entry.path() / "children");
+    all.append(std::istreambuf_iterator<char>(file), {});
+  }
+  return all;
+}
+
 /** A setting of the stand-in's, for the helpers started while it lives. */
 struct Setting {
   Setting(const char* name, int value) : name(name) {
@@ -289,23 +299,24 @@ REX_TEST_CASE("Steam helper: without Steam running it gives Steam's reason", "[x
 }
 
 REX_TEST_CASE("Steam helper: a folder without it is an error at the start", "[xam][online]") {
+  const std::string before = Children();
   std::string error;
   CHECK_FALSE(LaunchSteamHelper("/nonexistent", 3074, kToken, &error));
   CHECK(error == "No such file or directory");
   // Nothing of the attempt is left for the title to wait for.
-  CHECK(waitpid(-1, nullptr, WNOHANG) == -1);
+  CHECK(Children() == before);
 }
 
 REX_TEST_CASE("Steam helper: a library that does not load gives the loader's reason",
               "[xam][online]") {
-  char folder[] = "/tmp/rex_steam_bad_XXXXXX";
-  REQUIRE(mkdtemp(folder));
+  std::string folder = (std::filesystem::temp_directory_path() / "rex_steam_bad_XXXXXX").string();
+  REQUIRE(mkdtemp(folder.data()));
   const std::filesystem::path path = folder;
   std::filesystem::copy(std::filesystem::path(REX_TEST_STEAM_EMPTY) / "rexsteam", path);
   std::ofstream(path / "libsteam_api.so") << "not a library";
   {
     Title title;
-    REQUIRE(title.Start(folder, 0));
+    REQUIRE(title.Start(folder.c_str(), 0));
     REQUIRE(title.Until([&] { return title.announced > 0; }));
     title.Hello(0x0009000000000501ull, "one");
     REQUIRE(title.Until([&] { return title.status != 0; }));
@@ -359,7 +370,7 @@ REX_TEST_CASE("Steam helper: it keeps nothing of the thread that started it", "[
        std::filesystem::directory_iterator("/proc/" + std::to_string(helper) + "/fd")) {
     CHECK(std::filesystem::read_symlink(entry).string() != "/dev/zero");
   }
-  CHECK(waitpid(-1, nullptr, WNOHANG) == -1);
+  CHECK(waitpid(helper, nullptr, WNOHANG) == -1);
 }
 
 REX_TEST_CASE("Steam helper: it ends with a title that is killed, out of its lobby",

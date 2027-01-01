@@ -113,8 +113,8 @@ rexglue_add_version_resource(rexxam DESCRIPTION "ReXGlue XAM")
 
 # The Steam helper (online play through Steam, xam/online/steam_link.h): a small process of its
 # own, so that Steam (as app 480) never takes the title's controllers or hooks its renderer. It
-# loads steam_api64.dll (libsteam_api.so on Linux) at run time; the Steamworks SDK is not needed to build it. Its logic is a
-# library of its own, which the unit tests run on a fake Steam.
+# loads steam_api64.dll (libsteam_api.so on Linux) at run time; the Steamworks SDK is not needed to
+# build it. Its logic is a library of its own, which the unit tests run on a fake Steam.
 add_library(rexsteam_core STATIC online/steam_helper/helper.cpp)
 target_include_directories(
   rexsteam_core PUBLIC $<BUILD_INTERFACE:${REXGLUE_ROOT}/src>

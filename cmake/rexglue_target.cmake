@@ -461,7 +461,7 @@ set(REXGLUE_GAMEINPUT_REDIST_MSI
 # rexsteam, which loads it by that name (kernel.online_steam). The title never does.
 set(REXGLUE_STEAM_API_DLL
     ""
-    CACHE FILEPATH "Steam's steam_api64.dll or libsteam_api.so to put next to the game, for its helper"
+    CACHE FILEPATH "Steam's steam_api64.dll or libsteam_api.so to put next to the game"
 )
 
 # rexglue_get_runtime_files(<host_target> <out_var>)
