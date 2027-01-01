@@ -127,6 +127,7 @@ struct FriendRichPresenceUpdate {
   SteamId friend_id;
   uint32_t app_id;
 };
+static_assert(offsetof(FriendRichPresenceUpdate, app_id) == 8);
 // GameRichPresenceJoinRequested_t
 struct GameRichPresenceJoinRequested {
   static constexpr int kId = 337;
@@ -179,6 +180,7 @@ struct SessionFailed {
   static constexpr int kId = 1252;
   NetworkingIdentity remote;
 };
+static_assert(sizeof(SessionFailed) == 136);
 #pragma pack(pop)
 
 // The exports, as steam_api_flat.h declares them (references are pointers in the C ABI).

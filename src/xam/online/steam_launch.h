@@ -15,9 +15,9 @@
 namespace rex::xam::online {
 
 /**
- * Starts rexsteam from a folder, for this process's port and token. The helper inherits no file of
- * the title's but the standard streams, is no child of the title's (nothing to wait for), and ends
- * with it.
+ * Starts rexsteam from a folder, for this process's port and token. The helper frees itself of what
+ * it inherits (files, scheduling, signals), is no child of the title's (nothing to wait for), and
+ * ends with it.
  *
  * @param folder The folder rexsteam is in.
  * @param port The title's online port.

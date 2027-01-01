@@ -382,31 +382,35 @@ target_include_directories(
 rex_target_pch(unit_tests <rex_test.h>)
 
 # The Steam helper process, on a stand-in for Valve's library (xam/steam_standin.cpp): a folder with
-# the two and one with rexsteam alone, since rexsteam loads the library from its own folder.
+# the two, one with a stand-in that lacks a function and one with rexsteam alone, since rexsteam loads
+# the library from its own folder.
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(steam_standin_dir ${CMAKE_CURRENT_BINARY_DIR}/steam/standin)
+  set(steam_incomplete_dir ${CMAKE_CURRENT_BINARY_DIR}/steam/incomplete)
   set(steam_empty_dir ${CMAKE_CURRENT_BINARY_DIR}/steam/empty)
-  add_library(rex-test-steam-standin SHARED xam/steam_standin.cpp)
-  set_target_properties(
-    rex-test-steam-standin
-    PROPERTIES OUTPUT_NAME steam_api
-               LIBRARY_OUTPUT_DIRECTORY ${steam_standin_dir}
-               CXX_VISIBILITY_PRESET hidden
-  )
+  foreach (kind standin incomplete)
+    add_library(rex-test-steam-${kind} SHARED xam/steam_standin.cpp)
+    set_target_properties(
+      rex-test-steam-${kind}
+      PROPERTIES OUTPUT_NAME steam_api
+                 LIBRARY_OUTPUT_DIRECTORY ${steam_${kind}_dir}
+                 CXX_VISIBILITY_PRESET hidden
+    )
+  endforeach ()
+  target_compile_definitions(rex-test-steam-incomplete PRIVATE REX_STEAM_STANDIN_INCOMPLETE)
   add_custom_target(
     rex-test-steam-folders
     COMMAND ${CMAKE_COMMAND} -E make_directory ${steam_empty_dir}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:rexsteam> ${steam_empty_dir}
     COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:rexsteam> ${steam_standin_dir}
-    DEPENDS rexsteam rex-test-steam-standin
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different $<TARGET_FILE:rexsteam> ${steam_incomplete_dir}
+    DEPENDS rexsteam rex-test-steam-standin rex-test-steam-incomplete
   )
   add_dependencies(unit_tests rex-test-steam-folders)
-  target_sources(
-    unit_tests PRIVATE xam/steam_helper_test.cpp
-                       ${PROJECT_SOURCE_DIR}/src/xam/online/steam_launch_posix.cpp
-  )
+  target_sources(unit_tests PRIVATE xam/steam_helper_test.cpp)
   target_compile_definitions(
     unit_tests PRIVATE REX_TEST_STEAM_STANDIN="${steam_standin_dir}"
+                       REX_TEST_STEAM_INCOMPLETE="${steam_incomplete_dir}"
                        REX_TEST_STEAM_EMPTY="${steam_empty_dir}"
   )
 endif ()

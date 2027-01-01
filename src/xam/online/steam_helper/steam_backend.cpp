@@ -75,6 +75,14 @@ class SteamBackend final : public Backend {
 #endif
     if (!module_) {
       *error = "no " + dll.filename().string() + " next to rexsteam";
+#if !defined(_WIN32)
+      // There, and not for this system (the 32-bit one, say): the loader knows why.
+      std::error_code ignored;
+      const char* reason = dlerror();
+      if (reason && std::filesystem::exists(dll, ignored)) {
+        *error = reason;
+      }
+#endif
       return false;
     }
 #define REX_RESOLVE(name, ret, args)                                    \

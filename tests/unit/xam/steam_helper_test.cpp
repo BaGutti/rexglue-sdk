@@ -5,25 +5,32 @@
  *
  * @license     BSD 3-Clause License, as the rest of the SDK (LICENSE in the project root).
  *
- * Never Steam itself. The folders are the build's: one with rexsteam and the stand-in, one with
- * rexsteam alone.
+ * Never Steam itself. The folders are the build's: rexsteam with the stand-in, with one that lacks
+ * a function, and alone.
  */
 
 #include "rex_test.h"
+
+#include <catch2/generators/catch_generators.hpp>
 
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <arpa/inet.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sched.h>
+#include <signal.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -193,6 +200,50 @@ struct Title {
   std::map<uint64_t, std::vector<std::vector<uint8_t>>> frames;
 };
 
+/** The process number of a title's helper, by its port on the command line; 0 when there is none.
+ */
+pid_t HelperOf(const Title& title) {
+  const std::string wanted = "--port" + std::string(1, '\0') + std::to_string(title.port) +
+                             std::string(1, '\0') + "--token";
+  std::error_code error;
+  for (const auto& entry : std::filesystem::directory_iterator("/proc", error)) {
+    const pid_t pid = pid_t(std::atoi(entry.path().filename().c_str()));
+    std::ifstream file(entry.path() / "cmdline", std::ios::binary);
+    const std::string line((std::istreambuf_iterator<char>(file)), {});
+    if (pid > 0 && line.find(wanted) != std::string::npos) {
+      return pid;
+    }
+  }
+  return 0;
+}
+
+/** A line of a process's /proc status, after its name. */
+std::string StatusOf(pid_t pid, const std::string& name) {
+  std::ifstream file("/proc/" + std::to_string(pid) + "/status");
+  for (std::string line; std::getline(file, line);) {
+    if (line.rfind(name + ":", 0) == 0) {
+      return line.substr(line.find_first_not_of(" \t", name.size() + 1));
+    }
+  }
+  return {};
+}
+
+/** Two players, each with a lobby of its own. */
+struct Pair {
+  Pair() {
+    REQUIRE(host.Start(REX_TEST_STEAM_STANDIN, 0));
+    REQUIRE(guest.Start(REX_TEST_STEAM_STANDIN, 1));
+    REQUIRE(host.Until([&] { return host.announced > 0; }));
+    REQUIRE(guest.Until([&] { return guest.announced > 0; }));
+    host.Hello(0x0009000000000501ull, "host");
+    guest.Hello(0x0009000000000502ull, "guest");
+    REQUIRE(host.Until([&] { return host.lobby != 0; }));
+    REQUIRE(guest.Until([&] { return guest.lobby != 0; }));
+  }
+  Steam steam;
+  Title host, guest;
+};
+
 }  // namespace
 
 REX_TEST_CASE("Steam helper: without Valve's library it says so", "[xam][online]") {
@@ -224,24 +275,126 @@ REX_TEST_CASE("Steam helper: a folder without it is an error at the start", "[xa
   CHECK(waitpid(-1, nullptr, WNOHANG) == -1);
 }
 
-REX_TEST_CASE("Steam helper: it ends with its title", "[xam][online]") {
+REX_TEST_CASE("Steam helper: a library that does not load gives the loader's reason",
+              "[xam][online]") {
+  char folder[] = "/tmp/rex_steam_bad_XXXXXX";
+  REQUIRE(mkdtemp(folder));
+  const std::filesystem::path path = folder;
+  std::filesystem::copy(std::filesystem::path(REX_TEST_STEAM_EMPTY) / "rexsteam", path);
+  std::ofstream(path / "libsteam_api.so") << "not a library";
+  {
+    Title title;
+    REQUIRE(title.Start(folder, 0));
+    REQUIRE(title.Until([&] { return title.announced > 0; }));
+    title.Hello(0x0009000000000501ull, "one");
+    REQUIRE(title.Until([&] { return title.status != 0; }));
+    CHECK(title.status == int(Status::kFailed));
+    CHECK(title.reason.find("libsteam_api.so: ") != std::string::npos);
+    CHECK(title.reason.find("next to rexsteam") == std::string::npos);
+  }
+  std::filesystem::remove_all(path);
+}
+
+REX_TEST_CASE("Steam helper: a library without a function names it", "[xam][online]") {
   Title title;
+  REQUIRE(title.Start(REX_TEST_STEAM_INCOMPLETE, 0));
+  REQUIRE(title.Until([&] { return title.announced > 0; }));
+  title.Hello(0x0009000000000501ull, "one");
+  REQUIRE(title.Until([&] { return title.status != 0; }));
+  CHECK(title.status == int(Status::kFailed));
+  CHECK(title.reason ==
+        "libsteam_api.so has no SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess");
+}
+
+REX_TEST_CASE("Steam helper: it keeps nothing of the thread that started it", "[xam][online]") {
+  Title title;
+  const int file = open("/dev/zero", O_RDONLY);  // Not closed by exec, as a library's may be.
+  REQUIRE(file >= 0);
+  cpu_set_t before, one;
+  REQUIRE(sched_getaffinity(0, sizeof(before), &before) == 0);
+  CPU_ZERO(&one);
+  for (int core = 0; core < CPU_SETSIZE && !CPU_COUNT(&one); ++core) {
+    if (CPU_ISSET(core, &before)) {
+      CPU_SET(core, &one);
+    }
+  }
+  const auto old = signal(SIGTERM, SIG_IGN);
+  bool started = false;
+  // The title's other threads are pinned, not its main one.
+  std::thread([&] {
+    sched_setaffinity(0, sizeof(one), &one);
+    started = title.Start(REX_TEST_STEAM_EMPTY, 0);
+  }).join();
+  signal(SIGTERM, old);
+  close(file);
+  REQUIRE(started);
+  REQUIRE(title.Until([&] { return title.announced > 0; }));
+  const pid_t helper = HelperOf(title);
+  REQUIRE(helper > 0);
+  CHECK(StatusOf(helper, "Cpus_allowed_list") == StatusOf(getpid(), "Cpus_allowed_list"));
+  CHECK(std::strtoull(StatusOf(helper, "SigIgn").c_str(), nullptr, 16) == 0);
+  CHECK(sched_getscheduler(helper) == SCHED_OTHER);
+  for (const auto& entry :
+       std::filesystem::directory_iterator("/proc/" + std::to_string(helper) + "/fd")) {
+    CHECK(std::filesystem::read_symlink(entry).string() != "/dev/zero");
+  }
+  CHECK(waitpid(-1, nullptr, WNOHANG) == -1);
+}
+
+REX_TEST_CASE("Steam helper: it ends with a title that is killed, out of its lobby",
+              "[xam][online]") {
+  Steam steam;
+  Title title, other;
   const pid_t child = fork();
   if (child == 0) {
     std::string error;
-    const bool started = LaunchSteamHelper(REX_TEST_STEAM_EMPTY, title.port, kToken, &error);
-    usleep(300000);
-    _exit(started ? 0 : 1);
+    setenv("REX_STEAM_STANDIN_USER", "0", 1);
+    LaunchSteamHelper(REX_TEST_STEAM_STANDIN, title.port, kToken, &error);
+    pause();
+    _exit(0);
   }
-  int result = 0;
-  REQUIRE(waitpid(child, &result, 0) == child);
-  REQUIRE(result == 0);
   REQUIRE(title.Until([&] { return title.announced > 0; }));
-  // It looks every half second and announces itself every second.
-  title.Until([] { return false; }, 1000);
-  const int before = title.announced;
-  title.Until([] { return false; }, 1500);
-  CHECK(title.announced == before);
+  title.Hello(0x0009000000000501ull, "one");
+  REQUIRE(title.Until([&] { return title.lobby != 0; }));
+  REQUIRE(other.Start(REX_TEST_STEAM_STANDIN, 1));
+  REQUIRE(other.Until([&] { return other.announced > 0; }));
+  other.Hello(0x0009000000000502ull, "two");
+  REQUIRE(other.Until([&] { return other.friends.size() == 1; }, 8000));
+  const pid_t helper = HelperOf(title);
+  REQUIRE(helper > 0);
+
+  // Killed and, for now, not waited for: a zombie has ended too.
+  kill(child, SIGKILL);
+  CHECK(other.Until([&] { return kill(helper, 0) != 0; }, 3000));
+  CHECK(other.Until([&] { return other.friends.empty(); }, 20000));
+  int result = 0;
+  waitpid(child, &result, 0);
+}
+
+REX_TEST_CASE("Steam helper: \"Join game\" in Steam takes the player to the friend's lobby",
+              "[xam][online]") {
+  const bool by_presence = GENERATE(false, true);
+  Pair two;
+  void* library = dlopen(REX_TEST_STEAM_STANDIN "/libsteam_api.so", RTLD_NOW | RTLD_LOCAL);
+  REQUIRE(library);
+  const auto join = reinterpret_cast<bool (*)(const char*, int, uint64_t, bool)>(
+      dlsym(library, "RexStandinJoinGame"));
+  REQUIRE(join);
+  REQUIRE(join(two.steam.path.c_str(), 1, two.host.lobby, by_presence));
+  CHECK(two.guest.Until([&] { return two.guest.lobby == two.host.lobby; }));
+  CHECK(two.guest.owner == two.host.self);
+  dlclose(library);
+}
+
+REX_TEST_CASE("Steam helper: a lobby that is gone leaves the player in one of their own",
+              "[xam][online]") {
+  Pair two;
+  const uint64_t before = two.guest.lobby;
+  Writer join(Message::kJoinLobby);
+  join.U64(0x0186000000000030ull);
+  two.guest.Send(join);
+  REQUIRE(two.guest.Until([&] { return two.guest.lobby != before; }));
+  CHECK(two.guest.owner == two.guest.self);
 }
 
 REX_TEST_CASE("Steam helper: two players meet by an invite and exchange frames", "[xam][online]") {

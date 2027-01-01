@@ -10,7 +10,9 @@
  * (steam_flat.h), by their byte offsets on Linux, so that a wrong layout there fails the tests.
  *
  * REX_STEAM_STANDIN_STATE names the file, REX_STEAM_STANDIN_USER is the user's number (0 to 3).
- * Without the file's name Steam "is not running".
+ * Without the file's name Steam "is not running". REX_STEAM_STANDIN_INCOMPLETE builds one that
+ * lacks a function. RexStandinJoinGame is the tests': a click on "Join game" in Steam's friends
+ * list.
  */
 
 #include <atomic>
@@ -187,6 +189,26 @@ int UserOfIdentity(const uint8_t* identity) {
 
 }  // namespace
 
+namespace {
+
+bool Map(const char* path) {
+  const int file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+  if (file < 0) {
+    return false;
+  }
+  void* memory = ftruncate(file, sizeof(State)) == 0
+                     ? mmap(nullptr, sizeof(State), PROT_READ | PROT_WRITE, MAP_SHARED, file, 0)
+                     : MAP_FAILED;
+  close(file);
+  if (memory == MAP_FAILED) {
+    return false;
+  }
+  g_state = static_cast<State*>(memory);
+  return true;
+}
+
+}  // namespace
+
 STEAM_API int SteamAPI_InitFlat(char* error) {
   const char* path = std::getenv("REX_STEAM_STANDIN_STATE");
   const char* user = std::getenv("REX_STEAM_STANDIN_USER");
@@ -195,23 +217,36 @@ STEAM_API int SteamAPI_InitFlat(char* error) {
     std::snprintf(error, 1024, "stand-in: not running");
     return 2;
   }
-  const int file = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-  if (file < 0 || ftruncate(file, sizeof(State)) != 0) {
+  if (!Map(path)) {
     std::snprintf(error, 1024, "stand-in: no state file");
     return 1;
   }
-  void* memory = mmap(nullptr, sizeof(State), PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
-  close(file);
-  if (memory == MAP_FAILED) {
-    std::snprintf(error, 1024, "stand-in: no memory");
-    return 1;
-  }
-  g_state = static_cast<State*>(memory);
   g_self = std::atoi(user) % kUsers;
   Lock lock;
   std::memset(static_cast<void*>(&Self()), 0, sizeof(User));
   Self().process = getpid();
   return 0;
+}
+// GameLobbyJoinRequested_t: lobby 0, friend 8; 16 bytes. GameRichPresenceJoinRequested_t: friend 0,
+// the connect text 8; 264 bytes.
+STEAM_API bool RexStandinJoinGame(const char* path, int user, uint64_t lobby, bool by_presence) {
+  if (!Map(path)) {
+    return false;
+  }
+  {
+    Lock lock;
+    Bytes bytes;
+    if (by_presence) {
+      std::snprintf(reinterpret_cast<char*>(bytes.data) + 8, 256, "+connect_lobby %llu",
+                    static_cast<unsigned long long>(lobby));
+      Post(user, 337, bytes, 264);
+    } else {
+      Post(user, 333, bytes.Put(0, lobby).Put(8, kFirstUser), 16);
+    }
+  }
+  munmap(static_cast<void*>(g_state), sizeof(State));
+  g_state = nullptr;
+  return true;
 }
 STEAM_API void SteamAPI_Shutdown() {
   Lock lock;
@@ -228,7 +263,7 @@ STEAM_API int SteamAPI_GetHSteamPipe() {
   }
 REX_INTERFACE(SteamAPI_SteamUser_v023)
 REX_INTERFACE(SteamAPI_SteamFriends_v018)
-REX_INTERFACE(SteamAPI_SteamUtils_v011)
+REX_INTERFACE(SteamAPI_SteamUtils_v010)
 REX_INTERFACE(SteamAPI_SteamMatchmaking_v009)
 REX_INTERFACE(SteamAPI_SteamNetworkingMessages_SteamAPI_v002)
 REX_INTERFACE(SteamAPI_SteamNetworkingUtils_SteamAPI_v004)
@@ -404,6 +439,12 @@ STEAM_API bool SteamAPI_ISteamMatchmaking_SetLobbyData(void*, uint64_t lobby, co
     return false;
   }
   Set(l->data, key, value);
+  for (int i = 0; i < kUsers; ++i) {
+    if (g_state->users[i].lobby == lobby) {
+      // LobbyDataUpdate_t: lobby 0, member 8, success 16; 20 bytes.
+      Post(i, 505, Bytes().Put(0, lobby).Put(8, lobby).Put(16, uint8_t(1)), 20);
+    }
+  }
   return true;
 }
 STEAM_API uint64_t SteamAPI_ISteamMatchmaking_GetLobbyOwner(void*, uint64_t lobby) {
@@ -417,8 +458,11 @@ STEAM_API int SteamAPI_ISteamNetworkingMessages_SendMessageToUser(void*, const u
                                                                   int, int channel) {
   Lock lock;
   const int to = UserOfIdentity(identity);
-  if (to < 0 || !Running(to) || size > sizeof(Message::data)) {
+  if (to < 0 || size > sizeof(Message::data)) {
     return 2;
+  }
+  if (!Running(to)) {
+    return 1;  // As Steam: taken, and lost later.
   }
   User& user = g_state->users[to];
   Self().accepted[to] = 1;
@@ -480,7 +524,9 @@ STEAM_API bool SteamAPI_ISteamNetworkingMessages_AcceptSessionWithUser(void*,
 STEAM_API void SteamAPI_SteamNetworkingMessage_t_Release(void* message) {
   std::free(message);
 }
+#if !defined(REX_STEAM_STANDIN_INCOMPLETE)
 STEAM_API void SteamAPI_ISteamNetworkingUtils_InitRelayNetworkAccess(void*) {}
+#endif
 STEAM_API bool SteamAPI_ISteamNetworkingUtils_SetConfigValue(void*, int, int, intptr_t, int,
                                                              const void*) {
   return true;
