@@ -46,6 +46,10 @@ set(REXXAM_SOURCES
     online/virtual_socket.cpp
 )
 
+if (NOT WIN32)
+  list(APPEND REXXAM_SOURCES online/steam_launch_posix.cpp)
+endif ()
+
 list(TRANSFORM REXXAM_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 
 add_library(rexxam-objects OBJECT ${REXXAM_SOURCES})
@@ -109,8 +113,8 @@ rexglue_add_version_resource(rexxam DESCRIPTION "ReXGlue XAM")
 
 # The Steam helper (online play through Steam, xam/online/steam_link.h): a small process of its
 # own, so that Steam (as app 480) never takes the title's controllers or hooks its renderer. It
-# loads steam_api64.dll at run time; the Steamworks SDK is not needed to build it. Its logic is a
-# library of its own, which the unit tests run on a fake Steam.
+# loads steam_api64.dll (libsteam_api.so on Linux) at run time; the Steamworks SDK is not needed to
+# build it. Its logic is a library of its own, which the unit tests run on a fake Steam.
 add_library(rexsteam_core STATIC online/steam_helper/helper.cpp)
 target_include_directories(
   rexsteam_core PUBLIC $<BUILD_INTERFACE:${REXGLUE_ROOT}/src>
@@ -123,4 +127,8 @@ if (WIN32)
   target_link_libraries(rexsteam PRIVATE rexsteam_core winmm)
   set_target_properties(rexsteam PROPERTIES EXPORT_NAME steam)
   rexglue_add_version_resource(rexsteam DESCRIPTION "ReXGlue Steam helper")
+elseif (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(rexsteam online/steam_helper/main.cpp online/steam_helper/steam_backend.cpp)
+  target_link_libraries(rexsteam PRIVATE rexsteam_core ${CMAKE_DL_LIBS})
+  set_target_properties(rexsteam PROPERTIES EXPORT_NAME steam)
 endif ()
