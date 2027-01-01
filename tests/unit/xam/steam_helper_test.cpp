@@ -228,6 +228,27 @@ std::string StatusOf(pid_t pid, const std::string& name) {
   return {};
 }
 
+/** A setting of the stand-in's, for the helpers started while it lives. */
+struct Setting {
+  Setting(const char* name, int value) : name(name) {
+    setenv(name, std::to_string(value).c_str(), 1);
+  }
+  ~Setting() { unsetenv(name); }
+  const char* name;
+};
+
+/** How many lobbies the stand-in was asked to create. */
+int LobbiesAsked(const Steam& steam) {
+  void* library = dlopen(REX_TEST_STEAM_STANDIN "/libsteam_api.so", RTLD_NOW | RTLD_LOCAL);
+  REQUIRE(library);
+  const auto asked =
+      reinterpret_cast<int (*)(const char*)>(dlsym(library, "RexStandinLobbiesAsked"));
+  REQUIRE(asked);
+  const int count = asked(steam.path.c_str());
+  dlclose(library);
+  return count;
+}
+
 /** Two players, each with a lobby of its own. */
 struct Pair {
   Pair() {
@@ -384,6 +405,84 @@ REX_TEST_CASE("Steam helper: \"Join game\" in Steam takes the player to the frie
   CHECK(two.guest.Until([&] { return two.guest.lobby == two.host.lobby; }));
   CHECK(two.guest.owner == two.host.self);
   dlclose(library);
+}
+
+REX_TEST_CASE("Steam helper: a Steam that is slow to start is waited for", "[xam][online]") {
+  Steam steam;
+  Setting slow("REX_STEAM_STANDIN_START_MS", 1500);
+  Title title;
+  REQUIRE(title.Start(REX_TEST_STEAM_STANDIN, 0));
+  REQUIRE(title.Until([&] { return title.announced > 0; }));
+  title.Hello(0x0009000000000501ull, "one");
+  // Nothing is said while Steam starts: neither ready nor failed.
+  title.Until([] { return false; }, 1000);
+  CHECK(title.status == 0);
+  REQUIRE(title.Until([&] { return title.status != 0; }));
+  CHECK(title.status == int(Status::kReady));
+  CHECK(title.self == kSteamUser);
+  REQUIRE(title.Until([&] { return title.lobby != 0; }));
+  CHECK(title.owner == title.self);
+}
+
+REX_TEST_CASE("Steam helper: a Steam that never answers does not keep it after the title",
+              "[xam][online]") {
+  Steam steam;
+  Setting never("REX_STEAM_STANDIN_START_MS", 60000);
+  Title title;
+  const pid_t child = fork();
+  if (child == 0) {
+    std::string error;
+    setenv("REX_STEAM_STANDIN_USER", "0", 1);
+    LaunchSteamHelper(REX_TEST_STEAM_STANDIN, title.port, kToken, &error);
+    pause();
+    _exit(0);
+  }
+  REQUIRE(title.Until([&] { return title.announced > 0; }));
+  title.Hello(0x0009000000000501ull, "one");
+  const pid_t helper = HelperOf(title);
+  REQUIRE(helper > 0);
+  title.Until([] { return false; }, 500);
+  kill(child, SIGKILL);
+  CHECK(title.Until([&] { return kill(helper, 0) != 0; }, 6000));
+  int result = 0;
+  waitpid(child, &result, 0);
+}
+
+REX_TEST_CASE("Steam helper: a lobby that Steam is slow to make is asked for once",
+              "[xam][online]") {
+  Steam steam;
+  Setting slow("REX_STEAM_STANDIN_LOBBY_MS", 1500);
+  Title title;
+  REQUIRE(title.Start(REX_TEST_STEAM_STANDIN, 0));
+  REQUIRE(title.Until([&] { return title.announced > 0; }));
+  title.Hello(0x0009000000000501ull, "one");
+  REQUIRE(title.Until([&] { return title.status != 0; }));
+  REQUIRE(title.status == int(Status::kReady));
+  // Ready, and no lobby yet: the title is not told of one that does not exist.
+  title.Until([] { return false; }, 1000);
+  CHECK(title.lobby == 0);
+  REQUIRE(title.Until([&] { return title.lobby != 0; }));
+  CHECK(title.owner == title.self);
+  CHECK(LobbiesAsked(steam) == 1);
+}
+
+REX_TEST_CASE("Steam helper: a first lobby that fails is tried again", "[xam][online][slow]") {
+  Steam steam;
+  Setting fails("REX_STEAM_STANDIN_LOBBY_FAILS", 1);
+  Title title;
+  REQUIRE(title.Start(REX_TEST_STEAM_STANDIN, 0));
+  REQUIRE(title.Until([&] { return title.announced > 0; }));
+  title.Hello(0x0009000000000501ull, "one");
+  REQUIRE(title.Until([&] { return title.status != 0; }));
+  // Steam itself is ready; only the lobby failed.
+  CHECK(title.status == int(Status::kReady));
+  title.Until([] { return false; }, 2000);
+  CHECK(title.lobby == 0);
+  CHECK(LobbiesAsked(steam) == 1);
+  // The helper waits 10 s before the next try.
+  REQUIRE(title.Until([&] { return title.lobby != 0; }, 13000));
+  CHECK(title.owner == title.self);
+  CHECK(LobbiesAsked(steam) == 2);
 }
 
 REX_TEST_CASE("Steam helper: a lobby that is gone leaves the player in one of their own",

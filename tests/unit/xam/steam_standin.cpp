@@ -13,6 +13,11 @@
  * Without the file's name Steam "is not running". REX_STEAM_STANDIN_INCOMPLETE builds one that
  * lacks a function. RexStandinJoinGame is the tests': a click on "Join game" in Steam's friends
  * list.
+ *
+ * Steam slow or failing, for the tests: REX_STEAM_STANDIN_START_MS is how long the start takes,
+ * REX_STEAM_STANDIN_LOBBY_MS how long a lobby's creation takes to be answered, and
+ * REX_STEAM_STANDIN_LOBBY_FAILS how many creations of this user fail first (k_EResultTimeout).
+ * RexStandinLobbiesAsked counts the creations asked for.
  */
 
 #include <atomic>
@@ -25,6 +30,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #define STEAM_API extern "C" __attribute__((visibility("default")))
@@ -46,6 +52,7 @@ struct Event {
   int id;
   int size;
   uint64_t call;
+  uint64_t due;  // not handed out before this time, in ms; events stay in their order
   uint8_t data[264];
 };
 struct Message {
@@ -73,6 +80,7 @@ struct State {
   std::atomic<int> lock;
   uint64_t next_call;
   uint32_t lobby_count;
+  uint32_t lobbies_asked;
   User users[kUsers];
   Lobby lobbies[64];
 };
@@ -80,6 +88,19 @@ struct State {
 State* g_state = nullptr;
 int g_self = 0;
 Event g_event;
+int g_lobby_ms = 0;
+int g_lobby_fails = 0;
+uint64_t g_due = 0;
+
+uint64_t NowMs() {
+  timespec now{};
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return uint64_t(now.tv_sec) * 1000 + uint64_t(now.tv_nsec) / 1000000;
+}
+int Number(const char* name) {
+  const char* text = std::getenv(name);
+  return text ? std::atoi(text) : 0;
+}
 
 struct Lock {
   Lock() {
@@ -142,6 +163,7 @@ void Post(int user, int id, const Bytes& bytes, int size, uint64_t call = 0) {
   e.id = id;
   e.size = size;
   e.call = call;
+  e.due = g_due;
   std::memcpy(e.data, bytes.data, sizeof(e.data));
 }
 
@@ -222,6 +244,11 @@ STEAM_API int SteamAPI_InitFlat(char* error) {
     return 1;
   }
   g_self = std::atoi(user) % kUsers;
+  g_lobby_ms = Number("REX_STEAM_STANDIN_LOBBY_MS");
+  g_lobby_fails = Number("REX_STEAM_STANDIN_LOBBY_FAILS");
+  if (const int start_ms = Number("REX_STEAM_STANDIN_START_MS")) {
+    usleep(useconds_t(start_ms) * 1000);
+  }
   Lock lock;
   std::memset(static_cast<void*>(&Self()), 0, sizeof(User));
   Self().process = getpid();
@@ -253,6 +280,15 @@ STEAM_API void SteamAPI_Shutdown() {
   Leave();
   Self().process = 0;
 }
+STEAM_API int RexStandinLobbiesAsked(const char* path) {
+  if (!Map(path)) {
+    return -1;
+  }
+  const int asked = int(g_state->lobbies_asked);
+  munmap(static_cast<void*>(g_state), sizeof(State));
+  g_state = nullptr;
+  return asked;
+}
 STEAM_API int SteamAPI_GetHSteamPipe() {
   return 1;
 }
@@ -274,7 +310,7 @@ STEAM_API void SteamAPI_ManualDispatch_RunFrame(int) {}
 STEAM_API bool SteamAPI_ManualDispatch_GetNextCallback(int, uint8_t* message) {
   Lock lock;
   User& self = Self();
-  if (self.event_read == self.event_write) {
+  if (self.event_read == self.event_write || self.events[self.event_read % kEvents].due > NowMs()) {
     return false;
   }
   g_event = self.events[self.event_read++ % kEvents];
@@ -376,15 +412,26 @@ STEAM_API void SteamAPI_ISteamFriends_ClearRichPresence(void*) {
 
 STEAM_API uint64_t SteamAPI_ISteamMatchmaking_CreateLobby(void*, int, int) {
   Lock lock;
+  ++g_state->lobbies_asked;
+  const uint64_t call = ++g_state->next_call;
+  // The answer comes when Steam has made the lobby, or has given up.
+  g_due = g_lobby_ms ? NowMs() + uint64_t(g_lobby_ms) : 0;
+  if (g_lobby_fails > 0) {
+    --g_lobby_fails;
+    // LobbyCreated_t with k_EResultTimeout and no lobby.
+    Post(g_self, 513, Bytes().Put(0, 16).Put(4, uint64_t(0)), 12, call);
+    g_due = 0;
+    return call;
+  }
   const uint32_t index = g_state->lobby_count++ % 64;
   const uint64_t lobby = kFirstLobby + index;
   std::memset(static_cast<void*>(&g_state->lobbies[index]), 0, sizeof(Lobby));
   g_state->lobbies[index].owner = IdOf(g_self);
   Self().lobby = lobby;
-  const uint64_t call = ++g_state->next_call;
   // LobbyCreated_t: result 0, lobby 4; 12 bytes. Then the same lobby entered, told to all.
   Post(g_self, 513, Bytes().Put(0, 1).Put(4, lobby), 12, call);
   Post(g_self, 504, LobbyEntered(lobby, true), 20);
+  g_due = 0;
   return call;
 }
 STEAM_API uint64_t SteamAPI_ISteamMatchmaking_JoinLobby(void*, uint64_t lobby) {

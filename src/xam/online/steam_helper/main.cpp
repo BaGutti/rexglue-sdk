@@ -30,6 +30,9 @@
 #include <poll.h>
 #include <signal.h>
 #include <unistd.h>
+
+#include <chrono>
+#include <thread>
 #if defined(__linux__)
 #include <sched.h>
 #include <sys/syscall.h>
@@ -75,7 +78,12 @@ void DropInherited([[maybe_unused]] pid_t title) {
   if (null >= 0) {
     dup2(null, STDIN_FILENO);
     dup2(null, STDOUT_FILENO);
-    close(null);
+    if (fcntl(STDERR_FILENO, F_GETFD) < 0) {
+      dup2(null, STDERR_FILENO);
+    }
+    if (null > STDERR_FILENO) {
+      close(null);
+    }
   }
   for (int number = 1; number < NSIG; ++number) {
     signal(number, SIG_DFL);
@@ -143,6 +151,7 @@ int main(int argc, char** argv) {
   }
 #else
   DropInherited(pid_t(parent));
+  int title = -1;
   if (parent) {
     // Also true of a title that ended and that its own parent has not waited for; only without a
     // pidfd.
@@ -150,10 +159,13 @@ int main(int argc, char** argv) {
 #if defined(__linux__) && defined(SYS_pidfd_open)
     // The process itself and not its number, which another may take later (Linux 5.3). Opened while
     // the title still waits for this process.
-    const int process = int(syscall(SYS_pidfd_open, pid_t(parent), 0u));
-    if (process >= 0) {
-      options.parent_alive = [process] {
-        pollfd ended{process, POLLIN, 0};
+    title = int(syscall(SYS_pidfd_open, pid_t(parent), 0u));
+    if (getppid() != pid_t(parent)) {
+      return 4;  // It has ended already.
+    }
+    if (title >= 0) {
+      options.parent_alive = [title] {
+        pollfd ended{title, POLLIN, 0};
         return poll(&ended, 1, 0) <= 0;
       };
     }
@@ -161,6 +173,16 @@ int main(int argc, char** argv) {
   }
   if (!Detach()) {
     return 3;
+  }
+  if (title >= 0) {
+    // The loop looks at the title too and then leaves the lobby. This is for a Steam that does not
+    // answer: the loop is held in its call, and Steam would show the player in the game for ever.
+    std::thread([title] {
+      pollfd ended{title, POLLIN, 0};
+      while (poll(&ended, 1, -1) <= 0) {}
+      std::this_thread::sleep_for(std::chrono::seconds(3));
+      _exit(0);
+    }).detach();
   }
 #endif
   auto backend = CreateSteamBackend(ExecutableFolder());

@@ -46,7 +46,8 @@ bool LaunchSteamHelper(const std::filesystem::path& folder, std::uint16_t port, 
     waited = waitpid(child, &status, 0);
   } while (waited < 0 && errno == EINTR);
   if (waited == child && (!WIFEXITED(status) || WEXITSTATUS(status) != 0)) {
-    *error = "it ended at once, with status " + std::to_string(status);
+    *error = WIFSIGNALED(status) ? "it ended at once, by signal " + std::to_string(WTERMSIG(status))
+                                 : "it ended at once, with " + std::to_string(WEXITSTATUS(status));
     return false;
   }
   return true;
