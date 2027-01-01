@@ -339,6 +339,7 @@ REX_TEST_CASE("Steam: a friend invited from the friends list joins the host's pa
                });
   REQUIRE(WaitFor([&] { return host.bridge->IsReady() && friend_.bridge->IsReady(); }));
   CHECK(host.bridge->GetSelfSteamID() == kSteamHost);
+  CHECK_FALSE(host.bridge->IsOverdue());
 
   // Each in its own lobby, not connected: Steam lists the other by its profile name.
   REQUIRE(WaitFor([&] { return Lists(*host.sessions, kXuidFriend, "Friend"); }));
@@ -368,6 +369,44 @@ REX_TEST_CASE("Steam: a friend invited from the friends list joins the host's pa
   // No second invite to the same party.
   std::this_thread::sleep_for(std::chrono::milliseconds(200));
   CHECK(friend_.invites == 1);
+}
+
+REX_TEST_CASE("Steam: a Steam that does not answer is reported, and taken when it does",
+              "[xam][online]") {
+  FakeSteam steam;
+  constexpr u64 kSteamUser = 0x0110000100000501ull, kXuid = 0x0009000000000501ull;
+  steam.AddUser(kSteamUser, "persona");
+  FakeBackend backend(&steam, kSteamUser);
+  u16 port = 0;
+  auto udp = CreateUdpTransport(0, &port, kLoopback);
+  REQUIRE(udp);
+  SteamBridge bridge(std::move(udp), port);
+  steam_helper::Options options;
+  REQUIRE(bridge.Start(
+      kTitle, VirtualNet::kProtocolVersion, kXuid, "User",
+      [&](u16 game_port, u64 token) {
+        options.game_port = game_port;
+        options.token = token;
+        return true;
+      },
+      300));
+  const auto poll = [&] { bridge.Poll(5, [](const Endpoint&, const u8*, size_t) {}); };
+  poll();
+  CHECK_FALSE(bridge.IsOverdue());
+  REQUIRE(WaitFor([&] {
+    poll();
+    return bridge.IsOverdue();
+  }));
+  CHECK_FALSE(bridge.IsReady());
+
+  std::atomic<bool> stop = false;
+  std::thread helper([&] { steam_helper::Run(&backend, options, &stop); });
+  CHECK(WaitFor([&] {
+    poll();
+    return bridge.IsReady();
+  }));
+  stop = true;
+  helper.join();
 }
 
 REX_TEST_CASE("Steam: \"Join game\" from Steam takes a friend to the host's party",

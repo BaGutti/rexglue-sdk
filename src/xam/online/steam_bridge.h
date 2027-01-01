@@ -73,15 +73,20 @@ class SteamBridge final : public Transport {
   /**
    * Starts the helper.
    *
+   * @param answer_ms How long Steam may take to answer before the log says that it does not.
    * @return False when it could not start.
    */
-  bool Start(u32 title, u32 protocol, u64 xuid, const std::string& name, Launcher launcher = {});
+  bool Start(u32 title, u32 protocol, u64 xuid, const std::string& name, Launcher launcher = {},
+             u32 answer_ms = 20000);
 
   void SendTo(const Endpoint& to, const u8* data, size_t size) override;
   void Poll(u32 timeout_ms, const Receive& receive) override;
 
   /** Reports whether Steam is running for this title. */
   bool IsReady() const;
+
+  /** Reports whether Steam was waited for in vain; it may still answer. */
+  bool IsOverdue() const;
 
   u64 GetSelfSteamID() const;
 
@@ -122,6 +127,8 @@ class SteamBridge final : public Transport {
   u64 lobby_ = 0;
   std::vector<Friend> friends_;
   i64 next_hello_ms_ = 0;
+  i64 answer_due_ms_ = 0;
+  bool overdue_ = false;
 };
 
 }  // namespace rex::xam::online
