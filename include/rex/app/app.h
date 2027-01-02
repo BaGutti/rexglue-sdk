@@ -368,14 +368,15 @@ namespace rex::app {
 namespace detail {
 
 /**
- * Prints an exception that escaped an entry point to stderr.
+ * Prints an exception that escaped an entry point to stderr and the log file.
  *
  * @return 1, the exit code of a failed run.
  */
 REX_APP_API int ReportEntryFailure(const char* what) noexcept;
 
 /**
- * Runs the body of an entry point and turns an escaping exception into a message on stderr.
+ * Runs the body of an entry point and turns an escaping exception into a message on stderr and in
+ * the log file.
  *
  * @tparam Fn Callable that takes no arguments and returns the exit code.
  * @return What fn returns, or 1 when it throws.

@@ -1,10 +1,14 @@
 #include "base/logger.h"
 
+#include "base/logger_control.h"
+
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cstdio>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <memory>
 #include <ranges>
 #include <string_view>
@@ -670,6 +674,56 @@ bool Logger::State::TryFlush(std::chrono::milliseconds timeout) {
   return true;
 }
 
+bool Logger::State::WriteLastLine(std::string_view text, std::chrono::milliseconds timeout) {
+  const log::Message message{log::Level::kCritical,
+                             log::system.GetName(),
+                             text,
+                             std::chrono::system_clock::now(),
+                             platform::GetCallerSystemThreadID(),
+                             sequence.fetch_add(1, std::memory_order_relaxed) + 1};
+  std::unique_lock lock(sinks_mutex, std::defer_lock);
+  if (!LockSinks(lock, timeout)) {
+    return false;
+  }
+  const log::InSinks in_sinks;
+  const spdlog::details::log_msg line = log::ToLogMessage(message);
+  dispatch_sequence = message.sequence;
+  if (file) {
+    log::SafeLog(*file, line);
+    log::SafeFlush(*file);
+    return true;
+  }
+  if (last_file.empty()) {
+    return false;
+  }
+  // The file is not made again when its folder or itself is gone
+  std::error_code ec;
+  if (!std::filesystem::exists(last_file, ec)) {
+    return false;
+  }
+  spdlog::memory_buf_t buffer;
+  log::MakeFormatter(pattern)->format(line, buffer);
+  std::ofstream out(last_file, std::ios::app | std::ios::binary);
+  out.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+  out.flush();
+  return out.good();
+}
+
+bool Logger::State::WriteBesideLog(std::string_view text) const {
+  return beside_file[0] && log::AppendLine(beside_file.data(), text);
+}
+
+void Logger::State::SetLastFile(const std::filesystem::path& path) {
+  last_file = path;
+  beside_file[0] = 0;
+  std::filesystem::path beside = path;
+  const auto& name = beside.replace_extension(".crash.txt").native();
+  if (!path.empty() && name.size() < beside_file.size()) {
+    std::ranges::copy(name, beside_file.begin());
+    beside_file[name.size()] = 0;
+  }
+}
+
 void Logger::State::SetCrashFile(const std::filesystem::path& path) {
   log::CloseCrashFile(
       crash_fd.exchange(path.empty() ? -1 : log::OpenCrashFile(path), std::memory_order_acq_rel));
@@ -754,12 +808,14 @@ Result<void> Logger::State::OpenFile(const std::filesystem::path& log_root,
     std::lock_guard lock(sinks_mutex);
     file.reset();
     SetCrashFile({});
+    SetLastFile({});
     if (const auto path = log::ResolveLogFile(config); !path.empty()) {
       try {
         auto opened = std::make_shared<spdlog::sinks::basic_file_sink_mt>(path.native(), false);
         opened->set_formatter(log::MakeFormatter(pattern));
         file = std::move(opened);
         SetCrashFile(path);
+        SetLastFile(path);
         Replay(*file, true);
       } catch (const std::exception&) {
         file_error = std::format("log file {} could not be opened", rex::string::PathToUTF8(path));
@@ -837,6 +893,19 @@ void Logger::EndSession() {
 
 Result<void> Logger::OpenFile(const std::filesystem::path& log_root, std::string_view app_name) {
   return state_->OpenFile(log_root, app_name);
+}
+
+void WriteLastLine(std::string_view text) noexcept {
+  constexpr auto kTimeout = std::chrono::milliseconds(200);
+  Logger::State& logger = log::GetLoggerInstance();
+  try {
+    if (logger.WriteLastLine(text, kTimeout)) {
+      return;
+    }
+  } catch (const std::exception& error) {
+    std::fprintf(stderr, "log: the last line failed, %s\n", error.what());
+  }
+  logger.WriteBesideLog(text);
 }
 
 Logger& GetLogger() {

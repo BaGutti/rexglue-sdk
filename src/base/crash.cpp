@@ -48,6 +48,7 @@ thread_local bool t_reporting = false;
 thread_local bool t_reading_exception = false;
 std::terminate_handler g_previous_terminate = nullptr;
 bool g_raw_output = false;
+bool g_log_unavailable = false;
 char g_line[kLineSize];
 char g_code_text[kCodeTextSize];
 
@@ -58,9 +59,22 @@ void WriteLine(std::string_view text) {
     return;
   }
 #endif
-  if (!log::GetLoggerInstance().TryWrite(log::system, log::Level::kCritical, text, kLogTimeout)) {
-    std::fwrite(text.data(), 1, text.size(), stderr);
-    std::fputc('\n', stderr);
+  Logger::State& logger = log::GetLoggerInstance();
+  if (!g_log_unavailable) {
+    if (logger.TryWrite(log::system, log::Level::kCritical, text, kLogTimeout)) {
+      return;
+    }
+    // The rest of the report stays together, and waits for the log no more
+    g_log_unavailable = true;
+  }
+  std::fwrite(text.data(), 1, text.size(), stderr);
+  std::fputc('\n', stderr);
+  logger.WriteBesideLog(text);
+}
+
+void FlushLog() {
+  if (!g_log_unavailable) {
+    log::GetLoggerInstance().TryFlush(kLogTimeout);
   }
 }
 
@@ -241,7 +255,7 @@ void ReportFault(const FaultReport& fault) {
     LogStackCodeAddresses(*fault.context);
   }
   if (!g_raw_output) {
-    log::GetLoggerInstance().TryFlush(kLogTimeout);
+    FlushLog();
   }
   Line("backtrace:");
   LogBacktrace();
@@ -251,7 +265,7 @@ void ReportMessage(std::string_view message) {
   Banner();
   Line("{}", message);
   DescribeAddress(0);
-  log::GetLoggerInstance().TryFlush(kLogTimeout);
+  FlushLog();
   Line("backtrace:");
   LogBacktrace();
 }
@@ -261,7 +275,7 @@ void EndReport() {
   if (g_raw_output) {
     return;
   }
-  log::GetLoggerInstance().TryFlush(kLogTimeout);
+  FlushLog();
   std::fflush(stdout);
   std::fflush(stderr);
   if (g_options.show_dialog) {

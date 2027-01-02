@@ -481,3 +481,83 @@ REX_TEST_CASE("log level check cost", "[base][logger][benchmark]") {
   logger.RemoveCategories(rex::log::kLogTestTable);
   ResetLogger();
 }
+
+REX_TEST_CASE("An exception that ends the program is in the log of the app it destroyed",
+              "[base][logger][entry]") {
+  ResetLogger();
+  rex::test::TempFolder folder("rex_logger_");
+  const int code = rex::app::detail::RunGuarded([&]() -> int {
+    HarnessApp app(folder.path);
+    if (!app.Start()) {
+      return 2;
+    }
+    REXLOG_INFO("line before the exception");
+    throw std::runtime_error("entry failed");
+  });
+  REQUIRE(code == 1);
+  const auto files = LogFiles(folder.path);
+  REQUIRE(files.size() == 1);
+  const std::string text = ReadFile(files[0]);
+  const size_t before = text.find("line before the exception");
+  const size_t failure = text.find("unhandled exception, entry failed");
+  REQUIRE(before != std::string::npos);
+  REQUIRE(failure != std::string::npos);
+  CHECK(before < failure);
+  CHECK(text.find("unhandled exception", failure + 1) == std::string::npos);
+  CHECK(text.ends_with('\n'));
+}
+
+REX_TEST_CASE("An exception of an unknown type that ends the program is in the log",
+              "[base][logger][entry]") {
+  ResetLogger();
+  rex::test::TempFolder folder("rex_logger_");
+  const int code = rex::app::detail::RunGuarded([&]() -> int {
+    HarnessApp app(folder.path);
+    if (!app.Start()) {
+      return 2;
+    }
+    throw 5;
+  });
+  REQUIRE(code == 1);
+  const auto files = LogFiles(folder.path);
+  REQUIRE(files.size() == 1);
+  CHECK(ReadFile(files[0]).find("unhandled exception, unknown exception") != std::string::npos);
+}
+
+REX_TEST_CASE("An exception that ends the program reaches the open log at once",
+              "[base][logger][entry]") {
+  ResetLogger();
+  HarnessApp app;
+  REQUIRE(app.Start({"--log.flush_interval=0"}));
+  CHECK(rex::app::detail::RunGuarded(
+            []() -> int { throw std::runtime_error("entry failed with the log open"); }) == 1);
+  const auto files = LogFiles(app.folder);
+  REQUIRE(files.size() == 1);
+  CHECK(ReadFile(files[0]).find("unhandled exception, entry failed with the log open") !=
+        std::string::npos);
+  app.Finish();
+}
+
+REX_TEST_CASE("An exception that ends the program leaves the log of an earlier app alone",
+              "[base][logger][entry]") {
+  ResetLogger();
+  rex::test::TempFolder folder("rex_logger_");
+  {
+    HarnessApp first(folder.path);
+    REQUIRE(first.Start());
+    first.Finish();
+  }
+  const auto files = LogFiles(folder.path);
+  REQUIRE(files.size() == 1);
+  const std::string text = ReadFile(files[0]);
+  CHECK(rex::app::detail::RunGuarded([&]() -> int {
+          HarnessApp second(folder.path);
+          if (!second.Start({"--log.file=false"})) {
+            return 2;
+          }
+          throw std::runtime_error("entry failed without a log");
+        }) == 1);
+  CHECK(LogFiles(folder.path) == files);
+  CHECK(ReadFile(files[0]) == text);
+  ResetLogger();
+}

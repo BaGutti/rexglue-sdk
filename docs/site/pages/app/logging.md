@@ -90,6 +90,8 @@ See [Settings Reference](../reference/cvars.md#log) for every `log` setting.
 - `log.debugger` writes to the debugger on Windows and has no effect elsewhere.
 - A `log.pattern` with a flag the logger does not know is refused with a warning, and the logger keeps the default pattern.
 - The log file is in `app.log_root`. Its name is `log.file_name`, or the app name when that is empty, followed by a run number, such as `mygame_007.log`. The run number is one higher than the highest number in the folder.
+- A crash report goes to the log file. When another thread holds the logger for more than 200 ms, the report goes to a file beside it, such as `mygame_007.crash.txt`. On Linux and macOS, the report of a fault is written straight to the log file instead.
+- An exception that leaves the entry point writes its text as the last line of the log file.
 - An absolute `log.file_name` is the path of the file itself, with no run number.
 - When `log.folder_budget` is above 0, the logger removes the oldest runs of the same name until the files fit in that many bytes.
 

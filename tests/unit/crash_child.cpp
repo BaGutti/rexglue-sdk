@@ -38,6 +38,9 @@
 #include <rex/ppc/stack.h>
 #include <rex/kernel/heap.h>
 
+#include "base/logger_control.h"
+#include "base/module_group.h"
+
 #if REX_PLATFORM_WIN32
 #include <windows.h>
 #endif
@@ -106,6 +109,41 @@ namespace {
     std::terminate();
   }
   Throw();
+}
+
+/** Keeps the log's lock from the first line it gets until the process ends. */
+class HoldingSink final : public rex::log::ILogSink {
+ public:
+  void Write(const rex::log::Message&) override {
+    holding = true;
+    for (;;) {
+      std::this_thread::sleep_for(std::chrono::hours(1));
+    }
+  }
+  void Flush() override {}
+
+  std::atomic<bool> holding{false};
+};
+
+/** Opens a log file under the temp directory, and holds the log's lock when the mode asks. */
+void OpenLogFile(std::string_view mode) {
+  const std::filesystem::path root =
+      std::filesystem::temp_directory_path() / std::format("rex-crash-child-{}", mode);
+  static rex::ModuleGroup group;
+  if (!group.GetPrivateFactory().Get<rex::ILoggerControl>()->OpenFile(root / "logs",
+                                                                      "crash_child")) {
+    throw std::runtime_error("the log file did not open");
+  }
+  if (!mode.ends_with("log-held")) {
+    return;
+  }
+  auto* sink = new HoldingSink();
+  auto* guard = new rex::ScopeGuard(REX_LOGGER().AddSink(*sink));
+  (void)guard;
+  std::thread([] { REXLOG_INFO("the line that holds the log"); }).detach();
+  while (!sink->holding) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
 }
 
 rex::u32 DescribeForCrashChild(rex::u64 address, std::span<char> out) {
@@ -421,6 +459,12 @@ int main(int argc, char** argv) {
     }
     if (!rex::platform::InstallCrashReporter({.app_name = "rex-crash-child"})) {
       return 7;
+    }
+    if (mode.ends_with("log-free") || mode.ends_with("log-held")) {
+      OpenLogFile(mode);
+    }
+    if (mode == "null-write-log-held") {
+      WriteNull();
     }
     if (!mode.starts_with("terminate")) {
       return Run(mode);

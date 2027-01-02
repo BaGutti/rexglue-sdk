@@ -34,4 +34,21 @@ void CloseCrashFile(int fd) {
   }
 }
 
+bool AppendLine(const std::filesystem::path::value_type* path, std::string_view text) {
+  const int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  if (fd < 0) {
+    return false;
+  }
+  bool written = true;
+  for (std::string_view part : {text, std::string_view("\n")}) {
+    while (written && !part.empty()) {
+      const ssize_t count = write(fd, part.data(), part.size());
+      written = count > 0;
+      part.remove_prefix(written ? static_cast<size_t>(count) : 0);
+    }
+  }
+  close(fd);
+  return written;
+}
+
 }  // namespace rex::log

@@ -2,6 +2,7 @@
 #include <rex/path_settings.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -124,6 +125,12 @@ CLIArgList GetWindowsCommandLine() {
 
 int ReportEntryFailure(const char* what) noexcept {
   std::fprintf(stderr, "unhandled exception, %s\n", what);
+  // A line in a fixed buffer: the exception may be std::bad_alloc
+  std::array<char, 512> line{};
+  const int length = std::snprintf(line.data(), line.size(), "unhandled exception, %s", what);
+  if (length > 0) {
+    WriteLastLine({line.data(), std::min(static_cast<size_t>(length), line.size() - 1)});
+  }
   return 1;
 }
 

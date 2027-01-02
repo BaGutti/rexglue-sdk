@@ -14,6 +14,7 @@
 #include <string_view>
 
 #include <rex/module.h>
+#include <rex/platform.h>
 #include <rex/result.h>
 
 namespace rex {
@@ -35,5 +36,12 @@ REX_DECLARE_PRIVATE_INTERFACE(ILoggerControl, 1)
   /** Ends the logger session so a process can run another app. */
   virtual void EndSession() = 0;
 };
+
+/**
+ * Writes a critical line to the log file and flushes it. Once the session has ended, the line is
+ * added to the file the session had. Goes to the file beside the log when the log's lock stays
+ * held, and nowhere when the last session had no file.
+ */
+REX_API void WriteLastLine(std::string_view text) noexcept;
 
 }  // namespace rex

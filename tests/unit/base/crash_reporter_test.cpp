@@ -11,11 +11,46 @@
 
 #include "rex_test.h"
 
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+
 #include <rex/platform.h>
 
 #include "crash_child_runner.h"
 
 using rex::test::RunChild;
+
+namespace {
+
+/** What a child that opens a log file left on disk. */
+struct ChildFiles {
+  std::string log;
+  std::string beside;
+};
+
+std::string ReadAll(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+}
+
+/** Empties the folder a child logs into, runs the child and reads its files. */
+ChildFiles RunLoggingChild(std::string_view mode) {
+  const std::filesystem::path folder =
+      std::filesystem::temp_directory_path() / std::format("rex-crash-child-{}", mode);
+  std::filesystem::remove_all(folder);
+  const auto result = RunChild(mode);
+  CHECK(result.status != 0);
+  ChildFiles files{.log = ReadAll(folder / "logs" / "crash_child_001.log"),
+                   .beside = ReadAll(folder / "logs" / "crash_child_001.crash.txt")};
+  std::filesystem::remove_all(folder);
+  return files;
+}
+
+}  // namespace
 
 REX_TEST_CASE("A null write is reported with the fault address", "[base][crash][crash_report]") {
   const auto result = RunChild("null-write");
@@ -172,4 +207,36 @@ REX_TEST_CASE("The describer text is part of the report", "[base][crash][crash_r
   const auto result = RunChild("describer");
   CHECK(result.status != 0);
   CHECK(result.Has("crash child describer 0"));
+}
+
+REX_TEST_CASE("A report with the log free goes to the log and leaves no file beside it",
+              "[base][crash][crash_report]") {
+  const ChildFiles files = RunLoggingChild("terminate-log-free");
+  CHECK(files.log.find("crash child terminate") != std::string::npos);
+  CHECK(files.log.find("==== end of crash report ====") != std::string::npos);
+  CHECK(files.beside.empty());
+}
+
+REX_TEST_CASE("A report with the log held by another thread goes whole to a file beside the log",
+              "[base][crash][crash_report]") {
+  const ChildFiles files = RunLoggingChild("terminate-log-held");
+  CHECK(files.beside.find("crash report, rexglue") != std::string::npos);
+  CHECK(files.beside.find("crash child terminate") != std::string::npos);
+  CHECK(files.beside.find("backtrace:") != std::string::npos);
+  CHECK(files.beside.ends_with("==== end of crash report ====\n"));
+  CHECK(files.log.find("crash report, rexglue") == std::string::npos);
+}
+
+REX_TEST_CASE("A fault with the log held by another thread is on disk",
+              "[base][crash][crash_report]") {
+  const ChildFiles files = RunLoggingChild("null-write-log-held");
+#if REX_PLATFORM_WIN32
+  const std::string& report = files.beside;
+  CHECK(report.find("ACCESS_VIOLATION") != std::string::npos);
+#else
+  const std::string& report = files.log;
+  CHECK(report.find("SIGSEGV") != std::string::npos);
+  CHECK(files.beside.empty());
+#endif
+  CHECK(report.find("==== end of crash report ====") != std::string::npos);
 }

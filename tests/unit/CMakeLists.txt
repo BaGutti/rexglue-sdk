@@ -488,6 +488,7 @@ else ()
     crash_child_recompiled_code.cpp PROPERTIES COMPILE_OPTIONS -fasynchronous-unwind-tables
   )
 endif ()
+target_include_directories(rex-crash-test PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(rex-crash-test PRIVATE rexkernel)
 set_target_properties(
   rex-crash-test PROPERTIES RUNTIME_OUTPUT_DIRECTORY $<TARGET_FILE_DIR:rexkernel>

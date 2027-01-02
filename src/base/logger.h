@@ -85,6 +85,23 @@ struct Logger::State {
    */
   bool TryFlush(std::chrono::milliseconds timeout);
 
+  /**
+   * Writes a critical line to the log file, or to the last session's file when none is open, and
+   * flushes it.
+   *
+   * @param timeout The longest wait for the sink mutex.
+   * @return True when a file took the line.
+   */
+  bool WriteLastLine(std::string_view text, std::chrono::milliseconds timeout);
+
+  /**
+   * Writes a line to the crash report file beside the last log file, without locking or
+   * allocating. Makes the file when it is missing.
+   *
+   * @return True when the file took the line.
+   */
+  bool WriteBesideLog(std::string_view text) const;
+
   /** Returns the log file descriptor, or -1 when none is open. Reads without locking. */
   int GetCrashFD() const { return crash_fd.load(std::memory_order_acquire); }
 
@@ -135,6 +152,7 @@ struct Logger::State {
   void StopFlusher();
   void StartFlusher(std::chrono::seconds interval) const;
   void SetCrashFile(const std::filesystem::path& path);
+  void SetLastFile(const std::filesystem::path& path);
   void Keep(const log::Message& message);
   void Replay(spdlog::sinks::sink& sink, bool notice);
   void EndSession();
@@ -157,6 +175,9 @@ struct Logger::State {
   std::string rejected_pattern;
   u64 dispatch_sequence = 0;
   std::atomic<int> crash_fd{-1};
+  std::filesystem::path last_file;
+  // A plain buffer, so that a crash report reads it without allocating
+  std::array<std::filesystem::path::value_type, 1024> beside_file{};
   std::deque<log::CapturedMessage> kept;
   bool keeping = true;
   bool file_resolved = false;
@@ -198,5 +219,14 @@ std::tm ToLocalTime(std::time_t time);
 int OpenCrashFile(const std::filesystem::path& path);
 
 void CloseCrashFile(int fd);
+
+/**
+ * Appends a line to a file and closes it, without locking or allocating. Makes the file when it is
+ * missing.
+ *
+ * @param text The line, without its newline.
+ * @return True when the whole line was written.
+ */
+bool AppendLine(const std::filesystem::path::value_type* path, std::string_view text);
 
 }  // namespace rex::log
